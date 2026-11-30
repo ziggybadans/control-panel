@@ -19,12 +19,17 @@ interface Options {
   body?: unknown;
   /** Value for the X-Confirm header on dangerous endpoints. */
   confirm?: string;
+  /** A JSON document sent exactly as given (e.g. an uploaded plan file). */
+  rawBody?: string;
 }
 
 export async function api<T>(path: string, opts: Options = {}): Promise<T> {
   const headers: Record<string, string> = { "X-CP": "1" };
   let body: string | undefined;
-  if (opts.body !== undefined) {
+  if (opts.rawBody !== undefined) {
+    headers["Content-Type"] = "application/json";
+    body = opts.rawBody;
+  } else if (opts.body !== undefined) {
     headers["Content-Type"] = "application/json";
     body = JSON.stringify(opts.body);
   }

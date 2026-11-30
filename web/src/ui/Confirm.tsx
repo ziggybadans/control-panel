@@ -23,6 +23,9 @@ export interface ConfirmRequest {
   confirmLabel?: string;
   typed?: boolean;
   danger?: boolean;
+  /** Replaces the typed tier's "cannot be undone" warning (for actions
+   *  that can be undone, but deserve the same deliberate confirmation). */
+  typedNote?: ReactNode;
 }
 
 type ConfirmFn = (req: ConfirmRequest) => Promise<boolean>;
@@ -88,7 +91,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
               {pending.typed && (
                 <>
                   <div className="danger-strip">
-                    This action cannot be undone from the panel. Type{" "}
+                    {pending.typedNote ?? "This action cannot be undone from the panel."} Type{" "}
                     <strong className="mono">{pending.target}</strong> to confirm.
                   </div>
                   <input
