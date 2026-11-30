@@ -166,6 +166,30 @@ files:
   #    path: /srv/minecraft
   #    read_only: true    # hide upload/rename/delete for this root
 
+# Organise page: reviewed plans of moves over the pool (docs/organise.md).
+# Plans are written by a read-only planning session and imported in the UI;
+# nothing moves until you run them. Every move is a no-overwrite rename on
+# the file's own drive, re-checked first, journaled, and undoable. Nothing
+# is ever deleted. Empty roots disables the page.
+organise:
+  roots: []
+  #  - name: pool
+  #    path: /media/pool      # the mergerfs mount
+  #    branches:              # required: must match mergerfs exactly, each a mountpoint
+  #      - /mnt/drives/2tb-1
+  #      - /mnt/drives/2tb-2
+  #    duplicates: users/ziggy/_duplicates   # where gathers put copies (a new folder);
+  #                                          # without it nothing is gathered
+  #    transient:             # contents can vanish on their own: never a keeper
+  #      - Plex/Torrents
+  #    protect:               # nothing moves out of, into, or above these
+  #      - Plex
+  #      - torrents
+  #    pin:                   # these stay put; their contents may move
+  #      - users
+  #      - users/ziggy
+  #      - public
+
 fans:
   # Fan curves / manual duty write hwmon PWM values; set false to make the
   # Fans page monitoring-only. Fans stay under firmware control until a
