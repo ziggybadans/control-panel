@@ -39,6 +39,12 @@ func (s *Server) handleSnapraidOp(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if op == "sync" || op == "scrub" {
+		if cur := s.OrgJobs.Current(); cur != nil {
+			writeErr(w, http.StatusConflict, "%s is moving files on the pool; wait for it to finish", cur.Kind)
+			return
+		}
+	}
 	argv, err := s.Storage.SnapraidCmd(op)
 	if err != nil {
 		s.actionResult(w, r, "snapraid."+op, "snapraid", "", err)
@@ -54,4 +60,3 @@ func (s *Server) handleSnapraidOp(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusAccepted, job)
 }
-

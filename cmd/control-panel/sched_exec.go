@@ -23,6 +23,8 @@ type schedExecutor struct {
 	storage  storage.Provider
 	runner   *jobs.Runner
 	units    []string // services allowlist (config or defaults)
+	// orgRunner runs organise jobs; snapraid waits while it's busy.
+	orgRunner *jobs.Runner
 }
 
 func (e *schedExecutor) ValidateTarget(s sched.Schedule) error {
@@ -91,6 +93,12 @@ func (e *schedExecutor) Run(ctx context.Context, s sched.Schedule) (string, erro
 
 	case "snapraid.sync", "snapraid.scrub":
 		op := strings.TrimPrefix(s.Action, "snapraid.")
+		// Parity must never be computed while the organiser moves files.
+		if e.orgRunner != nil {
+			if cur := e.orgRunner.Current(); cur != nil {
+				return "", fmt.Errorf("skipped: %s is moving files on the pool", cur.Kind)
+			}
+		}
 		argv, err := e.storage.SnapraidCmd(op)
 		if err != nil {
 			return "", err

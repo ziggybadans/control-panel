@@ -33,11 +33,15 @@ func (s *Server) handleAudit(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleJobs(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, s.Jobs.List())
+	writeJSON(w, http.StatusOK, s.allJobs())
 }
 
 func (s *Server) handleJobGet(w http.ResponseWriter, r *http.Request) {
-	job, ok := s.Jobs.Get(r.PathValue("id"))
+	id := r.PathValue("id")
+	job, ok := s.Jobs.Get(id)
+	if !ok {
+		job, ok = s.OrgJobs.Get(id)
+	}
 	if !ok {
 		writeErr(w, http.StatusNotFound, "unknown job")
 		return
@@ -45,9 +49,12 @@ func (s *Server) handleJobGet(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, job)
 }
 
+// handleJobCancel stops a job. Organise jobs stop between ops (or abandon
+// a keeper comparison, which only reads); a move in progress always
+// finishes or rolls back first.
 func (s *Server) handleJobCancel(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	if !s.Jobs.Cancel(id) {
+	if !s.Jobs.Cancel(id) && !s.OrgJobs.Cancel(id) {
 		writeErr(w, http.StatusNotFound, "job is not running")
 		return
 	}

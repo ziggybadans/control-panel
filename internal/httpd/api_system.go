@@ -103,7 +103,7 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	if svcs, err := s.Services.List(r.Context()); err == nil {
 		_ = sse.send("services", svcs)
 	}
-	_ = sse.send("jobs", s.Jobs.List())
+	_ = sse.send("jobs", s.allJobs())
 
 	heartbeat := time.NewTicker(sseHeartbeat)
 	defer heartbeat.Stop()
