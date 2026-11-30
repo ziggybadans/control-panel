@@ -14,6 +14,7 @@ systemd service; accessed from any browser on the LAN.
                                  │  │             snapraid              │
                                  │  ├─ fans       hwmon PWM curves      │
                                  │  ├─ files      confined file roots   │
+                                 │  ├─ organise   reviewed pool moves   │
                                  │  ├─ services   systemd (allowlist)   │
                                  │  ├─ plex       Plex HTTP API         │
                                  │  ├─ qbit       qBittorrent WebUI     │
@@ -40,6 +41,14 @@ systemd service; accessed from any browser on the LAN.
   optionally read-only): browse, drag-drop upload, rename/move, unzip,
   delete, raw file downloads, and folder downloads streamed as zip. All
   paths are confined to their root, symlinks included.
+- **Organise** — tidies the pool from reviewed plans of moves, without being
+  able to lose data. A read-only planning session surveys the pool and writes
+  a plan; it's imported, checked, and run a batch or an op at a time. Every
+  move is a no-overwrite rename on the file's own drive, re-checked against
+  what the planner saw immediately before it acts, journaled before it
+  happens, and undoable. Duplicates are only gathered (never deleted) after a
+  byte-for-byte comparison with the copy that stays; interrupted ops are
+  recovered from the drives' actual state. See [docs/organise.md](docs/organise.md).
 - **Terminal** — an opt-in web terminal (xterm.js over a server PTY) for the
   cases a panel button can't cover. Off by default, runs as an unprivileged
   `run_as` user, typed confirmation to open, session cap + idle timeout,
@@ -105,7 +114,8 @@ The panel is designed so it cannot damage the server it manages:
   - *confirm* — service stop/restart, Minecraft stop/restart, fan settings,
     torrent delete, pause/resume all torrents
   - *typed confirm* — force-kill, backup restore/delete, snapraid sync/scrub,
-    folder delete, terminal session, reboot/shutdown
+    folder delete, terminal session, reboot/shutdown, running or undoing
+    more than one organise op
 - **Allowlisted integrations.** Plex, the *arr apps, and qBittorrent are
   reached with credentials that stay server-side. The panel is never a
   generic proxy: it exposes a fixed set of operations, validates identifiers
@@ -118,6 +128,13 @@ The panel is designed so it cannot damage the server it manages:
   actions are disabled until enabled in config. Backup restore refuses to run
   while the server is running and moves the replaced data aside instead of
   deleting it.
+- **No-loss reorganising.** The Organise engine never deletes or
+  overwrites: moves are `renameat2(RENAME_NOREPLACE)` on one drive at a time,
+  through paths the kernel resolves without symlinks (`openat2`), checked
+  against the inode that was planned. Every step is fsync-journaled first,
+  failures reverse what was done, and a duplicate is only gathered while an
+  identical copy stays outside the duplicates folder. Runs refuse while a
+  drive is missing or snapraid is syncing.
 - **Read-only failure.** Metric collection failures degrade gracefully;
   they never block or affect the monitored workloads. The sampler idles when
   no client is connected.
