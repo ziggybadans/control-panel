@@ -32,6 +32,7 @@ import (
 	"github.com/ziggybadans/control-panel/internal/jobs"
 	"github.com/ziggybadans/control-panel/internal/mc"
 	"github.com/ziggybadans/control-panel/internal/metrics"
+	"github.com/ziggybadans/control-panel/internal/organise"
 	"github.com/ziggybadans/control-panel/internal/plex"
 	"github.com/ziggybadans/control-panel/internal/prefs"
 	"github.com/ziggybadans/control-panel/internal/qbit"
@@ -53,6 +54,8 @@ func main() {
 		case "version":
 			fmt.Println("control-panel", version)
 			return
+		case "organise", "organize":
+			os.Exit(organiseCommand(os.Args[2:]))
 		}
 	}
 
@@ -114,7 +117,12 @@ func main() {
 
 	bus := events.NewBus()
 	runner := jobs.NewRunner()
-	runner.Notify = func() { bus.Publish("jobs", runner.List()) }
+	// Organise jobs get their own runner so a long keeper verification
+	// never blocks backups; the UI sees one merged job list.
+	orgRunner := jobs.NewRunner()
+	publishJobs := func() { bus.Publish("jobs", append(runner.List(), orgRunner.List()...)) }
+	runner.Notify = publishJobs
+	orgRunner.Notify = publishJobs
 
 	// Providers: real (Linux) or mock.
 	var (
@@ -197,6 +205,38 @@ func main() {
 	}
 	filesSvc := files.New(filesRoots)
 
+	// Organise: reviewed plans of moves. Mock mode without explicit roots
+	// gets a throwaway two-drive pool and a sample plan.
+	var orgRoots []organise.RootConfig
+	for _, r := range cfg.Organise.Roots {
+		orgRoots = append(orgRoots, organise.RootConfig{
+			Name: r.Name, Path: r.Path, Branches: r.Branches, Protect: r.Protect, Pin: r.Pin,
+			Duplicates: r.Duplicates, Transient: r.Transient,
+		})
+	}
+	var orgSample []byte
+	if mock && len(orgRoots) == 0 {
+		rc, sample, err := organise.SeedMock(cfg.DataDir)
+		if err != nil {
+			slog.Warn("mock organise pool seeding failed", "err", err)
+		} else {
+			orgRoots, orgSample = []organise.RootConfig{rc}, sample
+		}
+	}
+	orgSvc, err := organise.New(cfg.DataDir, orgRoots)
+	if err != nil {
+		fatal(fmt.Errorf("organise: %w", err))
+	}
+	defer orgSvc.Close()
+	if orgSample != nil && len(orgSvc.Plans(true)) == 0 {
+		if _, _, err := orgSvc.Import(orgSample, "mock"); err != nil {
+			slog.Warn("mock organise plan import failed", "err", err)
+		}
+	}
+	orgSvc.Notify = throttledNotify(func(planID string) {
+		bus.Publish("organise", map[string]any{"plan": planID, "ts": time.Now().UnixMilli()})
+	})
+
 	// Terminal: mock mode gets a simulated shell; real mode builds a PTY
 	// launcher (with run_as safety checks) only when explicitly enabled.
 	var termLauncher cpterm.Launcher
@@ -222,11 +262,12 @@ func main() {
 		svcUnits = services.DefaultUnits
 	}
 	schedEngine := sched.NewEngine(cfg.DataDir, &schedExecutor{
-		mc:       mcService,
-		services: serviceProv,
-		storage:  storageProv,
-		runner:   runner,
-		units:    svcUnits,
+		mc:        mcService,
+		services:  serviceProv,
+		storage:   storageProv,
+		runner:    runner,
+		units:     svcUnits,
+		orgRunner: orgRunner,
 	})
 	schedEngine.OnRun = func(s sched.Schedule, detail string, err error) {
 		e := audit.Entry{
@@ -282,6 +323,8 @@ func main() {
 		Files:    filesSvc,
 		Term:     termMgr,
 		Sched:    schedEngine,
+		Organise: orgSvc,
+		OrgJobs:  orgRunner,
 		Power:    powerFn,
 	})
 
@@ -297,6 +340,16 @@ func main() {
 		fatal(err)
 	case <-ctx.Done():
 		slog.Info("shutting down")
+		// Let an organise job stop at an op boundary: a move in progress
+		// finishes or rolls back rather than being cut off mid-way (the
+		// journal would recover it, but a clean stop needs no recovery).
+		if cur := orgRunner.Current(); cur != nil {
+			orgRunner.Cancel(cur.ID)
+			deadline := time.Now().Add(60 * time.Second)
+			for orgRunner.Current() != nil && time.Now().Before(deadline) {
+				time.Sleep(100 * time.Millisecond)
+			}
+		}
 		termMgr.CloseAll()
 		// Hand fans back to firmware before exiting: a dead panel must
 		// never leave a fan pinned at a low manual duty.

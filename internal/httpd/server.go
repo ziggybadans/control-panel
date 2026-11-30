@@ -20,6 +20,7 @@ import (
 	"github.com/ziggybadans/control-panel/internal/jobs"
 	"github.com/ziggybadans/control-panel/internal/mc"
 	"github.com/ziggybadans/control-panel/internal/metrics"
+	"github.com/ziggybadans/control-panel/internal/organise"
 	"github.com/ziggybadans/control-panel/internal/plex"
 	"github.com/ziggybadans/control-panel/internal/prefs"
 	"github.com/ziggybadans/control-panel/internal/qbit"
@@ -52,6 +53,10 @@ type Deps struct {
 	Files    *files.Service
 	Term     *term.Manager
 	Sched    *sched.Engine
+	// Organise runs reviewed plans of moves; OrgJobs is its own runner so
+	// a long verification never blocks backups (nil = page disabled).
+	Organise *organise.Service
+	OrgJobs  *jobs.Runner
 	// Power executes "reboot" or "shutdown" (nil = unsupported platform).
 	Power func(action string) error
 }
@@ -77,6 +82,9 @@ func New(d Deps) *Server {
 		// A client with no URL reports itself unconfigured, which is what
 		// every qBittorrent handler checks for.
 		s.Qbit = qbit.NewClient("", "", "", false)
+	}
+	if s.OrgJobs == nil {
+		s.OrgJobs = jobs.NewRunner()
 	}
 	s.routes()
 	return s
@@ -126,6 +134,17 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/files/op", s.handleFilesOp)
 	m.HandleFunc("GET /api/files/download", s.handleFilesDownload)
 	m.HandleFunc("POST /api/files/upload", s.handleFilesUpload)
+
+	// Organise (reviewed plans of moves over the pool).
+	m.HandleFunc("GET /api/organise", s.handleOrganise)
+	m.HandleFunc("POST /api/organise/plans", s.handleOrganiseImport)
+	m.HandleFunc("GET /api/organise/plans/{id}", s.handleOrganisePlan)
+	m.HandleFunc("DELETE /api/organise/plans/{id}", s.handleOrganiseDelete)
+	m.HandleFunc("GET /api/organise/plans/{id}/ops", s.handleOrganiseOps)
+	m.HandleFunc("GET /api/organise/plans/{id}/journal", s.handleOrganiseJournal)
+	m.HandleFunc("POST /api/organise/plans/{id}/archive", s.handleOrganiseArchive)
+	m.HandleFunc("POST /api/organise/plans/{id}/op/{verb}", s.handleOrganiseOpAction)
+	m.HandleFunc("POST /api/organise/plans/{id}/{verb}", s.handleOrganiseJob)
 
 	// Plex.
 	m.HandleFunc("GET /api/plex", s.handlePlex)

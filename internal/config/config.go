@@ -34,11 +34,41 @@ type Config struct {
 	Apps        []App       `yaml:"apps"`
 	QBittorrent QBittorrent `yaml:"qbittorrent"`
 	Minecraft   Minecraft   `yaml:"minecraft"`
-	Power     Power     `yaml:"power"`
-	Update    Update    `yaml:"update"`
-	Fans      Fans      `yaml:"fans"`
-	Files     Files     `yaml:"files"`
-	Terminal  Terminal  `yaml:"terminal"`
+	Power       Power       `yaml:"power"`
+	Update      Update      `yaml:"update"`
+	Fans        Fans        `yaml:"fans"`
+	Files       Files       `yaml:"files"`
+	Terminal    Terminal    `yaml:"terminal"`
+	Organise    Organise    `yaml:"organise"`
+}
+
+// Organise configures the Organise page: reviewed reorganisation plans run
+// against these roots (see internal/organise). Empty disables the page.
+type Organise struct {
+	Roots []OrganiseRoot `yaml:"roots"`
+}
+
+type OrganiseRoot struct {
+	// Name identifies the root; plans name the root they're for.
+	Name string `yaml:"name"`
+	// Path is the pool mount (e.g. /media/pool).
+	Path string `yaml:"path"`
+	// Branches optionally pins the mergerfs branch list. Empty = read it
+	// from mergerfs; when set it must match exactly or nothing runs.
+	Branches []string `yaml:"branches"`
+	// Protect lists trees (relative to path) that nothing may move out of,
+	// into, or above: app-owned folders such as Plex.
+	Protect []string `yaml:"protect"`
+	// Pin lists folders that must stay where they are (share roots, for
+	// example); their contents may still move.
+	Pin []string `yaml:"pin"`
+	// Duplicates is the folder (relative to path) that gathered duplicates
+	// go into. Nothing else may move into or out of it, and a duplicate's
+	// keeper is never inside it. Empty = no gathering on this root.
+	Duplicates string `yaml:"duplicates"`
+	// Transient lists trees whose contents can vanish on their own, such
+	// as download folders an app cleans up. Never accepted as keepers.
+	Transient []string `yaml:"transient"`
 }
 
 // Terminal configures the opt-in web terminal — the one deliberate
@@ -337,6 +367,35 @@ func (c *Config) validate() error {
 			return fmt.Errorf("files.roots[%d] (%s): path must be absolute, got %q", i, root.Name, root.Path)
 		}
 	}
+	seenOrg := map[string]bool{}
+	for i, root := range c.Organise.Roots {
+		where := fmt.Sprintf("organise.roots[%d]", i)
+		if root.Name == "" || strings.ContainsAny(root.Name, "/\\") || root.Name == "." || root.Name == ".." {
+			return fmt.Errorf("%s: invalid name %q", where, root.Name)
+		}
+		if seenOrg[root.Name] {
+			return fmt.Errorf("organise.roots: duplicate name %q", root.Name)
+		}
+		seenOrg[root.Name] = true
+		if !filepath.IsAbs(root.Path) || filepath.Clean(root.Path) == "/" {
+			return fmt.Errorf("%s (%s): path must be an absolute folder other than /, got %q", where, root.Name, root.Path)
+		}
+		for _, b := range root.Branches {
+			if !filepath.IsAbs(b) {
+				return fmt.Errorf("%s (%s): branches must be absolute, got %q", where, root.Name, b)
+			}
+		}
+		if root.Duplicates != "" && !validRelPath(root.Duplicates) {
+			return fmt.Errorf("%s (%s): duplicates must be a path relative to the root, got %q", where, root.Name, root.Duplicates)
+		}
+		for _, list := range [][]string{root.Protect, root.Pin, root.Transient} {
+			for _, p := range list {
+				if !validRelPath(p) {
+					return fmt.Errorf("%s (%s): protect/pin/transient entries are paths relative to the root, got %q", where, root.Name, p)
+				}
+			}
+		}
+	}
 	if r := c.Update.Repo; r != "" {
 		parts := strings.Split(r, "/")
 		if len(parts) != 2 || parts[0] == "" || parts[1] == "" || strings.Contains(r, ":") {
@@ -360,6 +419,19 @@ func (c *Config) validate() error {
 		return fmt.Errorf("qbittorrent.url must start with http:// or https://, got %q", u)
 	}
 	return nil
+}
+
+// validRelPath accepts "a/b/c": relative, no empty, "." or ".." parts.
+func validRelPath(p string) bool {
+	if p == "" || strings.HasPrefix(p, "/") || strings.HasSuffix(p, "/") || strings.ContainsRune(p, 0) {
+		return false
+	}
+	for _, seg := range strings.Split(p, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return false
+		}
+	}
+	return true
 }
 
 // ValidAppTypes is the set of supported media-stack integrations.
