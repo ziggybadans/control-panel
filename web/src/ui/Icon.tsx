@@ -204,6 +204,14 @@ const paths: Record<string, JSX.Element> = {
       <path d="m14.5 7 3 3" />
     </>
   ),
+  // Organise: items moving between stacked trays.
+  organise: (
+    <>
+      <rect x="3" y="4" width="18" height="5" rx="1" />
+      <rect x="3" y="15" width="18" height="5" rx="1" />
+      <path d="M12 9.5v5M9.5 12.5 12 15l2.5-2.5" />
+    </>
+  ),
   grip: (
     <>
       <circle cx="9" cy="6" r="1.1" fill="currentColor" stroke="none" />

@@ -12,6 +12,7 @@ import { Login } from "./pages/Login";
 import { Dashboard } from "./pages/Dashboard";
 import { StoragePage } from "./pages/Storage";
 import { FilesPage } from "./pages/Files";
+import { OrganisePage } from "./pages/Organise";
 import { FansPage } from "./pages/Fans";
 import { ServicesPage } from "./pages/Services";
 import { MinecraftPage } from "./pages/Minecraft";
@@ -41,6 +42,7 @@ const router = createHashRouter([
       { path: "/", element: <Dashboard /> },
       { path: "/storage", element: <StoragePage /> },
       { path: "/files", element: <FilesPage /> },
+      { path: "/organise", element: <OrganisePage /> },
       { path: "/fans", element: <FansPage /> },
       { path: "/services", element: <ServicesPage /> },
       { path: "/minecraft", element: <MinecraftPage /> },

@@ -38,6 +38,8 @@ const mcServers = new Store<MCServer[]>([]);
 const jobs = new Store<Job[]>([]);
 const fansLive = new Store<FansLive>({ fans: [], sensors: [] });
 const conn = new Store<ConnState>("connecting");
+// Organise: a revision counter per plan, bumped whenever its ops change.
+const organiseRev = new Store<Record<string, number>>({});
 
 function pushSnapshot(s: Snapshot) {
   history.push(s);
@@ -92,6 +94,11 @@ function connect() {
   source.addEventListener("jobs", (e) => {
     jobs.set(JSON.parse((e as MessageEvent).data) ?? []);
   });
+  source.addEventListener("organise", (e) => {
+    const { plan } = JSON.parse((e as MessageEvent).data) as { plan: string };
+    const cur = organiseRev.get();
+    organiseRev.set({ ...cur, [plan]: (cur[plan] ?? 0) + 1, "*": (cur["*"] ?? 0) + 1 });
+  });
   source.addEventListener("fans", (e) => {
     fansLive.set(JSON.parse((e as MessageEvent).data) ?? { fans: [], sensors: [] });
   });
@@ -128,6 +135,12 @@ export function useJobs(): Job[] {
 
 export function useFansLive(): FansLive {
   return useSyncExternalStore(fansLive.subscribe, fansLive.get);
+}
+
+/** Revision for one plan ("*" = any plan); changes when its ops change. */
+export function useOrganiseRev(plan: string): number {
+  const all = useSyncExternalStore(organiseRev.subscribe, organiseRev.get);
+  return all[plan] ?? 0;
 }
 
 export function useConnState(): ConnState {

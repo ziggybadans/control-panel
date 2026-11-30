@@ -586,3 +586,127 @@ export interface UpdateStatus {
   updateAvailable: boolean;
   error?: string;
 }
+
+// --- Organise (reviewed plans of moves over the pool) -------------------------
+
+export type OrgOpState = "pending" | "done" | "failed" | "undone" | "attention" | "running" | "unknown";
+
+export interface OrgBranch {
+  path: string;
+  mode: string;
+}
+
+export interface OrgRoot {
+  name: string;
+  path: string;
+  merged: boolean;
+  branches: OrgBranch[];
+  protect: string[];
+  pin: string[];
+  duplicates?: string;
+  transient: string[];
+  problem?: string;
+}
+
+export interface OrgPlanSummary {
+  id: string;
+  title: string;
+  root: string;
+  createdAt?: string;
+  createdBy?: string;
+  importedAt?: number;
+  importedBy?: string;
+  archived: boolean;
+  ops: number;
+  counts: Partial<Record<OrgOpState, number>>;
+  bytes: number;
+  bytesDone: number;
+  running?: string;
+  problem?: string;
+}
+
+export interface OrgBatch {
+  id: string;
+  title: string;
+  notes?: string;
+  ops: number;
+  counts: Partial<Record<OrgOpState, number>>;
+  kinds: Record<string, number>;
+  bytes: number;
+}
+
+export interface OrgPlanDetail extends OrgPlanSummary {
+  notes?: string;
+  duplicatesDir?: string;
+  warnings: string[];
+  batches: OrgBatch[];
+  rootInfo?: OrgRoot;
+}
+
+export interface OrgItem {
+  from: string;
+  to: string;
+}
+
+export interface OrgCheck {
+  ok: boolean;
+  msg?: string;
+  steps?: number;
+  drives?: number;
+  ts: number;
+}
+
+export interface OrgOp {
+  id: string;
+  batch: string;
+  kind: "move" | "gather";
+  from: string;
+  to: string;
+  type: "file" | "dir";
+  bytes: number;
+  with?: OrgItem[];
+  keeper?: string;
+  sidecar?: "match" | "move";
+  note?: string;
+  state: OrgOpState;
+  msg?: string;
+  ts?: number;
+  check?: OrgCheck;
+  canUndo: boolean;
+}
+
+export interface OrgOpsPage {
+  ops: OrgOp[];
+  total: number;
+  offset: number;
+  limit: number;
+}
+
+export interface OrgOverview {
+  configured: boolean;
+  roots: OrgRoot[];
+  plans: OrgPlanSummary[];
+}
+
+export interface OrgStep {
+  action: string;
+  branch: string;
+  from?: string;
+  to?: string;
+  path?: string;
+}
+
+export interface OrgRecord {
+  seq: number;
+  ts: number;
+  type: string;
+  op?: string;
+  run?: string;
+  mode?: string;
+  n?: number;
+  step?: OrgStep;
+  undo?: boolean;
+  state?: OrgOpState;
+  msg?: string;
+  by?: string;
+}
