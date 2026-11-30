@@ -4,7 +4,7 @@ LDFLAGS := -s -w -X main.version=$(VERSION)
 .PHONY: dev dev-backend dev-ui ui build release deploy test vet clean
 
 # Server the panel runs on; override with:  make deploy DEPLOY_HOST=user@host
-DEPLOY_HOST ?= ziggy@192.168.0.235
+DEPLOY_HOST ?= ziggy@192.168.8.123
 
 ## Development ---------------------------------------------------------------
 
