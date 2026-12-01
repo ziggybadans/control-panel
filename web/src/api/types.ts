@@ -616,7 +616,6 @@ export interface OrgPlanSummary {
   createdBy?: string;
   importedAt?: number;
   importedBy?: string;
-  archived: boolean;
   ops: number;
   counts: Partial<Record<OrgOpState, number>>;
   bytes: number;

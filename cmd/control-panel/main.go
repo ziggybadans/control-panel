@@ -228,7 +228,7 @@ func main() {
 		fatal(fmt.Errorf("organise: %w", err))
 	}
 	defer orgSvc.Close()
-	if orgSample != nil && len(orgSvc.Plans(true)) == 0 {
+	if orgSample != nil && len(orgSvc.Plans()) == 0 {
 		if _, _, err := orgSvc.Import(orgSample, "mock"); err != nil {
 			slog.Warn("mock organise plan import failed", "err", err)
 		}

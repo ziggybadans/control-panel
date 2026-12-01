@@ -28,7 +28,7 @@ func (s *Server) organiseReady(w http.ResponseWriter) bool {
 	return true
 }
 
-// GET /api/organise?archived=1
+// GET /api/organise
 func (s *Server) handleOrganise(w http.ResponseWriter, r *http.Request) {
 	if s.Organise == nil || !s.Organise.Configured() {
 		writeJSON(w, http.StatusOK, map[string]any{"configured": false, "roots": []any{}, "plans": []any{}})
@@ -37,7 +37,7 @@ func (s *Server) handleOrganise(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"configured": true,
 		"roots":      s.Organise.Roots(),
-		"plans":      s.Organise.Plans(r.URL.Query().Get("archived") == "1"),
+		"plans":      s.Organise.Plans(),
 	})
 }
 
@@ -238,22 +238,6 @@ func (s *Server) handleOrganiseOpAction(w http.ResponseWriter, r *http.Request) 
 	default:
 		writeErr(w, http.StatusBadRequest, "invalid action %q", verb)
 	}
-}
-
-// POST /api/organise/plans/{id}/archive {archived}
-func (s *Server) handleOrganiseArchive(w http.ResponseWriter, r *http.Request) {
-	if !s.organiseReady(w) {
-		return
-	}
-	var body struct {
-		Archived bool `json:"archived"`
-	}
-	if !readJSON(w, r, &body, 1024) {
-		return
-	}
-	id := r.PathValue("id")
-	err := s.Organise.SetArchived(id, body.Archived)
-	s.actionResult(w, r, "organise.archive", id, strconv.FormatBool(body.Archived), err)
 }
 
 // DELETE /api/organise/plans/{id}   X-Confirm: plan id

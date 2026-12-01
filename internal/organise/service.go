@@ -31,7 +31,6 @@ type planState struct {
 	warnings   []string
 	importedAt int64
 	importedBy string
-	archived   bool
 	current    string // op in progress
 	busy       bool   // a job for this plan is accepted or running
 	problem    string // the plan can't be loaded: nothing runs
@@ -147,9 +146,6 @@ func (s *Service) load(dir, name string) *planState {
 		}
 		ps.feed(rec)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "archived")); err == nil {
-		ps.archived = true
-	}
 	return ps
 }
 
@@ -203,7 +199,7 @@ func (s *Service) log(ps *planState, r Record, durable bool) error {
 	return err
 }
 
-// --- import / delete / archive -------------------------------------------
+// --- import / delete -------------------------------------------------------
 
 // Import validates a plan file and stores it. Nothing on disk changes.
 func (s *Service) Import(data []byte, by string) (PlanSummary, []string, error) {
@@ -277,7 +273,7 @@ func (s *Service) Delete(id string) error {
 	for _, st := range ps.ops {
 		if st.State == StateDone || st.State == StateAttention {
 			s.mu.Unlock()
-			return errors.New("some ops are done or need attention; undo or recover them first, or archive the plan instead")
+			return errors.New("some ops are done or need attention; undo or recover them first")
 		}
 	}
 	delete(s.plans, id)
@@ -295,26 +291,6 @@ func (s *Service) Delete(id string) error {
 		return err
 	}
 	s.notify(id)
-	return nil
-}
-
-// SetArchived hides (or shows) a plan in the default list.
-func (s *Service) SetArchived(id string, archived bool) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	ps, ok := s.plans[id]
-	if !ok {
-		return fmt.Errorf("unknown plan %q", id)
-	}
-	marker := filepath.Join(ps.dir, "archived")
-	if archived {
-		if err := os.WriteFile(marker, nil, 0o600); err != nil {
-			return err
-		}
-	} else if err := os.Remove(marker); err != nil && !os.IsNotExist(err) {
-		return err
-	}
-	ps.archived = archived
 	return nil
 }
 
@@ -999,7 +975,6 @@ type PlanSummary struct {
 	CreatedBy  string          `json:"createdBy,omitempty"`
 	ImportedAt int64           `json:"importedAt,omitempty"`
 	ImportedBy string          `json:"importedBy,omitempty"`
-	Archived   bool            `json:"archived"`
 	Ops        int             `json:"ops"`
 	Counts     map[OpState]int `json:"counts"`
 	Bytes      int64           `json:"bytes"`
@@ -1080,7 +1055,7 @@ func (ps *planState) summary() PlanSummary {
 		problem = ps.blocked
 	}
 	sum := PlanSummary{ID: ps.id, Counts: map[OpState]int{}, Problem: problem,
-		Archived: ps.archived, Running: ps.current,
+		Running: ps.current,
 		ImportedAt: ps.importedAt, ImportedBy: ps.importedBy}
 	if ps.plan == nil {
 		sum.Title = ps.id
@@ -1103,14 +1078,11 @@ func (ps *planState) summary() PlanSummary {
 }
 
 // Plans lists plans, newest import first.
-func (s *Service) Plans(includeArchived bool) []PlanSummary {
+func (s *Service) Plans() []PlanSummary {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := []PlanSummary{}
 	for _, ps := range s.plans {
-		if ps.archived && !includeArchived {
-			continue
-		}
 		out = append(out, ps.summary())
 	}
 	sort.Slice(out, func(i, j int) bool {
