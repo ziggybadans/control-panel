@@ -673,6 +673,7 @@ func TestMockPlanEndToEnd(t *testing.T) {
 		"macbook-2026-08-13": StateDone, "server-2024-03-08": StateDone,
 		"loose-notes": StateDone, "scratch": StateFailed,
 		"dup-gx010001": StateDone, "dup-gx010002": StateDone, "dup-gx010003": StateFailed,
+		"empty-old-exports": StateDone, "empty-unused-inner": StateDone, "empty-unused": StateDone,
 	}
 	for op, st := range want {
 		if v := opView(t, s, id, op); v.State != st {

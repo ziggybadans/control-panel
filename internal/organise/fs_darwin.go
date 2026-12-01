@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -137,6 +138,11 @@ func fsMkdir(branch, rel string, a *DirAttrs) (uint64, bool, error) {
 			if err := os.Lchown(p, a.UID, a.GID); err != nil {
 				return n.Ino, true, err
 			}
+		}
+		if a.MtimeNs != 0 {
+			// Best effort: the original time of a folder an undo recreates.
+			t := time.Unix(0, a.MtimeNs)
+			_ = os.Chtimes(p, t, t)
 		}
 	}
 	syncDir(filepath.Dir(p))

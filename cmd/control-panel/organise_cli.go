@@ -74,13 +74,16 @@ func organiseCommand(args []string) int {
 	}
 
 	warnings, verr := plan.Validate(rules)
-	moves, gathers, companions := 0, 0, 0
+	moves, gathers, rmdirs, companions := 0, 0, 0, 0
 	var bytes int64
 	for _, b := range plan.Batches {
 		for _, op := range b.Ops {
-			if op.Kind == organise.KindGather {
+			switch op.Kind {
+			case organise.KindGather:
 				gathers++
-			} else {
+			case organise.KindRmdir:
+				rmdirs++
+			default:
 				moves++
 			}
 			companions += len(op.With)
@@ -95,8 +98,8 @@ func organiseCommand(args []string) int {
 		}
 	}
 	fmt.Printf("plan %q (%s) for root %q\n", plan.ID, plan.Title, plan.Root)
-	fmt.Printf("  %d batches, %d moves, %d gathers, %d companions, %.1f GiB\n",
-		len(plan.Batches), moves, gathers, companions, float64(bytes)/(1<<30))
+	fmt.Printf("  %d batches, %d moves, %d gathers, %d empty-folder removals, %d companions, %.1f GiB\n",
+		len(plan.Batches), moves, gathers, rmdirs, companions, float64(bytes)/(1<<30))
 	if rules == nil {
 		fmt.Println("  (format only: pass --config to check the root's protect/pin rules too)")
 	}

@@ -16,6 +16,12 @@ the panel, where every move is re-checked, journaled and undoable.
 files: on the server that updates their access times (relatime), so it
 refuses to run without --read-contents, which needs the user's go-ahead.
 
+A spec batch is "moves", "gather" (duplicates) or "prune" (rmdir ops for
+folders a move or gather emptied: {"under": [...], "emptiedSince":
+"<earlier catalog.db>", "renamedBy": [plan files that ran]}; only folders
+that held a real file then and hold nothing now, children first;
+Finder-only folders are listed, not removed).
+
 See docs/organise.md for the plan format, the spec format and the workflow.
 """
 
@@ -428,6 +434,12 @@ def cmd_plan(a):
                     ops.append(op)
                     gathered.add(r)
                     keepers_used.add(keeper)
+        pr = b.get("prune")
+        if pr:
+            if not con:
+                sys.exit("prune batches need catalog.db (run catalog first)")
+            out_path = a.out or os.path.join(a.work, f"{spec['id']}.json")
+            ops += prune_ops(con, root, b["id"], pr, dup_dir, out_path)
         if ops:
             batch = {"id": b["id"], "title": b["title"], "ops": ops}
             if b.get("notes"):
@@ -447,14 +459,169 @@ def cmd_plan(a):
         sys.exit(1)
 
 
+# Files the Finder and Windows leave behind. A folder holding only these
+# isn't empty: it's left alone and listed, for the user to decide.
+JUNK_NAMES = {".DS_Store", "Thumbs.db", "desktop.ini", "Desktop.ini", "Icon\r", ".localized"}
+
+
+def is_junk(name):
+    return name in JUNK_NAMES or name.startswith("._")
+
+
+def never_pruned(d, dup_dir):
+    """Folders a prune batch never lists: the root's top level, the share
+    roots and their top folders, app-owned trees, the duplicates folder."""
+    parts = d.split("/")
+    if len(parts) <= 1 or parts[0] in ("Plex", "public", "torrents", "lost+found"):
+        return True
+    if parts[0] == "users" and len(parts) <= 3:
+        return True
+    if any(p.startswith("crafty-backups") for p in parts):
+        return True
+    if len(parts) >= 4 and parts[0] == "users" and parts[2:4] == ["Media", "Lightroom"]:
+        return True
+    return bool(dup_dir) and (within(d, dup_dir) or within(dup_dir, d))
+
+
+def prune_ops(con, root, bid, pr, dup_dir, out_path):
+    """rmdir ops for folders a move or a gather emptied: under the given
+    folders, those whose subtree held at least one real file in the earlier
+    catalog and holds nothing now (so folders that were always empty are
+    never touched), children before parents. A folder holding only Finder
+    or Windows files, or holding a folder that stays, is left alone and
+    listed next to the plan. Each folder is looked at live before it's
+    listed; anything not empty now stays (and so does every folder above)."""
+    since = os.path.expanduser(pr["emptiedSince"])
+    if not os.path.exists(since):
+        sys.exit(f"batch {bid}: emptiedSince catalog {since} not found")
+    if not con.execute("SELECT 1 FROM pragma_database_list WHERE name='before'").fetchone():
+        con.execute("ATTACH ? AS before", (since,))
+    elif con.execute("SELECT file FROM pragma_database_list WHERE name='before'").fetchone()[0] != os.path.abspath(since):
+        sys.exit("every prune batch in a spec must use the same emptiedSince catalog")
+    since_at = (con.execute("SELECT v FROM before.meta WHERE k='walked_at'").fetchone() or ["?"])[0]
+    # real[d]: entries other than folders and Finder/Windows files anywhere
+    # under d. junk_here: folders with Finder/Windows files directly in them.
+    dirs, real, junk_here, kids = set(), {}, set(), {}
+    for u in pr["under"]:
+        u = u.strip("/")
+        dirs.add(u)
+        for (d,) in con.execute("SELECT rel FROM e WHERE type='d' AND rel>=? AND rel<?", (u + "/", u + "0")):
+            dirs.add(d)
+            kids.setdefault(os.path.dirname(d), []).append(d)
+        for (r,) in con.execute("SELECT rel FROM e WHERE type!='d' AND rel>=? AND rel<?", (u + "/", u + "0")):
+            d = os.path.dirname(r)
+            if is_junk(os.path.basename(r)):
+                junk_here.add(d)
+                continue
+            while True:
+                real[d] = real.get(d, 0) + 1
+                if d == u or "/" not in d:
+                    break
+                d = os.path.dirname(d)
+
+    # Moves of plans that have run since the earlier catalog, so a folder
+    # renamed after it was emptied is compared at the path it had then.
+    renames = []
+    for pth in pr.get("renamedBy", []):
+        done = json.load(open(os.path.expanduser(pth)))
+        renames += [(o["to"], o["from"]) for bb in done["batches"] for o in bb["ops"] if o.get("kind") == "move"]
+
+    def earlier(d):
+        for to, frm in reversed(renames):
+            if within(d, to):
+                d = frm + d[len(to):]
+        return d
+
+    def held_files(d):
+        d, n = earlier(d), 0
+        for (r,) in con.execute("SELECT rel FROM before.e WHERE type='f' AND rel>=? AND rel<?", (d + "/", d + "0")):
+            if not is_junk(os.path.basename(r)):
+                n += 1
+        return n
+
+    planned, junk_only, holds_kept, gone_live, always_empty, excluded = set(), [], [], [], 0, 0
+    ops = []
+    for d in sorted((d for d in dirs if not real.get(d)), key=lambda d: (-d.count("/"), d)):
+        if never_pruned(d, dup_dir):
+            excluded += 1
+            continue
+        n = held_files(d)
+        if not n:
+            always_empty += 1  # never held a real file: left as it is
+            continue
+        if d in junk_here:
+            junk_only.append(d)
+            continue
+        stays = [k for k in kids.get(d, []) if k not in planned]
+        if stays:
+            holds_kept.append((d, stays))
+            continue
+        full = os.path.join(root, d)
+        try:
+            st = os.lstat(full)
+            names = os.listdir(full) if stat.S_ISDIR(st.st_mode) else None
+        except OSError as e:
+            gone_live.append(f"{d}: {e}")
+            continue
+        if names is None:
+            gone_live.append(f"{d}: not a folder now")
+            continue
+        left = [x for x in names if f"{d}/{x}" not in planned]
+        if left:
+            gone_live.append(f"{d}: not empty now ({len(left)} entries)")
+            continue
+        planned.add(d)
+        ops.append({"id": f"{bid}-{len(ops) + 1:05d}", "kind": "rmdir", "from": d, "expect": {"type": "dir"},
+                    "note": f"held {n} file{'s' if n != 1 else ''} at {since_at}; empty now"})
+    side = os.path.splitext(out_path)[0] + f"-{bid}-left-alone.txt"
+    with open(side, "w") as f:
+        f.write(f"Folders prune batch {bid} leaves alone (emptied since {since_at}, but not removable)\n\n")
+        f.write(f"Holding only Finder/Windows files ({len(junk_only)}): remove those files first if you want them gone\n")
+        for d in junk_only:
+            names = sorted(x for x in (os.listdir(os.path.join(root, d)) if os.path.isdir(os.path.join(root, d)) else []))
+            f.write(f"  {d}    [{', '.join(names)}]\n")
+        f.write(f"\nHolding a folder that stays ({len(holds_kept)})\n")
+        for d, stays in holds_kept:
+            f.write(f"  {d}    [keeps {', '.join(os.path.basename(s) for s in stays[:5])}{' …' if len(stays) > 5 else ''}]\n")
+        f.write(f"\nNot empty or not a folder when looked at now ({len(gone_live)})\n")
+        for x in gone_live:
+            f.write(f"  {x}\n")
+        f.write(f"\nAlways empty (never held a file), not listed: {always_empty}; in excluded areas: {excluded}\n")
+    log(f"prune {bid}: {len(ops)} empty folders to remove; left alone: {len(junk_only)} holding only Finder/Windows "
+        f"files, {len(holds_kept)} holding a folder that stays, {len(gone_live)} not empty now, {always_empty} always "
+        f"empty, {excluded} in excluded areas -> {side}")
+    return ops
+
+
 def cmd_check(a):
     """Compare a plan's expectations with the pool now (metadata only)."""
     plan = json.load(open(a.plan))
     con = open_db(a.work) if os.path.exists(os.path.join(a.work, "catalog.db")) else None
     root = a.mount or (meta(con, "root") if con else None) or a.root
     ok = bad = 0
+    removed = set()  # folders rmdir ops earlier in the plan remove
     for b in plan["batches"]:
         for op in b["ops"]:
+            if op.get("kind") == "rmdir":
+                rel, msgs = op["from"], []
+                full = os.path.join(root, rel)
+                try:
+                    st = os.lstat(full)
+                    if not stat.S_ISDIR(st.st_mode):
+                        msgs.append(f"{rel}: not a folder")
+                    else:
+                        left = sorted(x for x in os.listdir(full) if f"{rel}/{x}" not in removed)
+                        if left:
+                            msgs.append(f"{rel}: not empty ({len(left)} entries: {', '.join(left[:5])})")
+                except OSError as e:
+                    msgs.append(f"{rel}: {e}")
+                removed.add(rel)
+                if msgs:
+                    bad += 1
+                    print(f"{op['id']}: " + "; ".join(msgs))
+                else:
+                    ok += 1
+                continue
             items = [(op["from"], op["expect"])] + [(w["from"], w["expect"]) for w in op.get("with", [])]
             if op.get("keeper"):
                 items.append((op["keeper"]["path"], op["keeper"]["expect"]))

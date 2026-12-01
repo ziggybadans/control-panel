@@ -157,6 +157,12 @@ func fsMkdir(branch, rel string, a *DirAttrs) (ino uint64, created bool, err err
 				return st.Ino, true, err
 			}
 		}
+		if a.MtimeNs != 0 {
+			// Best effort: the original time of a folder an undo recreates
+			// (recreating its contents afterwards moves it on again).
+			ts := []unix.Timespec{{Nsec: unix.UTIME_OMIT}, unix.NsecToTimespec(a.MtimeNs)}
+			_ = unix.UtimesNanoAt(pfd, base, ts, unix.AT_SYMLINK_NOFOLLOW)
+		}
 	}
 	_ = unix.Fsync(pfd)
 	return st.Ino, true, nil

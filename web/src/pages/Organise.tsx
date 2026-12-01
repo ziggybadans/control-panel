@@ -375,18 +375,29 @@ function PlanView({ planId }: { planId: string }) {
       target: planId,
       typed: !single,
       danger: false,
-      confirmLabel: single ? (single.kind === "gather" ? "Gather" : "Move") : "Run",
+      confirmLabel: single ? opVerb(single) : "Run",
       typedNote: "Every move is journaled and can be undone from this page.",
       body: single ? (
-        <>
-          <PathPair from={single.from} to={single.to} />
-          <div className="small muted" style={{ marginTop: 8 }}>
-            {single.kind === "gather"
-              ? "It's compared byte for byte with its keeper first (and its ._ sidecar with the keeper's), and only moves if identical."
-              : "It re-checks the source first and refuses if anything changed."}{" "}
-            Nothing is overwritten or deleted.
-          </div>
-        </>
+        single.kind === "rmdir" ? (
+          <>
+            <RemovePath path={single.from} />
+            <div className="small muted" style={{ marginTop: 8 }}>
+              Removes this folder only if it's still the same folder and empty on every drive. The
+              system refuses to remove a folder with anything in it, so no file can be removed.
+              Undo recreates it.
+            </div>
+          </>
+        ) : (
+          <>
+            <PathPair from={single.from} to={single.to} />
+            <div className="small muted" style={{ marginTop: 8 }}>
+              {single.kind === "gather"
+                ? "It's compared byte for byte with its keeper first (and its ._ sidecar with the keeper's), and only moves if identical."
+                : "It re-checks the source first and refuses if anything changed."}{" "}
+              Nothing is overwritten or deleted.
+            </div>
+          </>
+        )
       ) : (
         <>
           Runs {describe(sel)} in plan order. Done ops and ops needing attention are skipped.
@@ -408,12 +419,22 @@ function PlanView({ planId }: { planId: string }) {
       confirmLabel: "Undo",
       typedNote: "Undo moves things back; it can be run again afterwards.",
       body: single ? (
-        <>
-          <PathPair from={single.to} to={single.from} />
-          <div className="small muted" style={{ marginTop: 8 }}>
-            Moves it back, if it's unchanged and its old place is still free.
-          </div>
-        </>
+        single.kind === "rmdir" ? (
+          <>
+            <div className="org-path mono">{single.from}</div>
+            <div className="small muted" style={{ marginTop: 8 }}>
+              Recreates the folder with its permissions and owner. Its parent folder must be there:
+              undo the op that removed it first.
+            </div>
+          </>
+        ) : (
+          <>
+            <PathPair from={single.to} to={single.from} />
+            <div className="small muted" style={{ marginTop: 8 }}>
+              Moves it back, if it's unchanged and its old place is still free.
+            </div>
+          </>
+        )
       ) : (
         <>
           Moves {describe(sel)} back where they were, last first. Only done ops are
@@ -981,6 +1002,24 @@ function splitCommon(a: string, b: string): [string, string, string] {
   return [as.slice(0, i).join("/"), as.slice(i).join("/"), bs.slice(i).join("/")];
 }
 
+function opVerb(op: OrgOp): string {
+  return op.kind === "gather" ? "Gather" : op.kind === "rmdir" ? "Remove" : "Move";
+}
+
+/** An rmdir op's folder: its parent faint, then the folder to remove. */
+function RemovePath({ path }: { path: string }) {
+  const i = path.lastIndexOf("/");
+  return (
+    <div className="org-path mono">
+      {i > 0 && <div className="faint">{path.slice(0, i)}/</div>}
+      <div>
+        <span>{path.slice(i + 1)}</span>
+        <span className="faint"> · remove if empty</span>
+      </div>
+    </div>
+  );
+}
+
 function PathPair({ from, to }: { from: string; to: string }) {
   const [common, a, b] = splitCommon(from, to);
   return (
@@ -1046,11 +1085,11 @@ function OpRow({
       <td>
         <StateBadge state={op.state} />
         <div className="small faint" style={{ marginTop: 3 }}>
-          {op.kind === "gather" ? "duplicate" : op.type === "dir" ? "folder" : "file"}
+          {op.kind === "gather" ? "duplicate" : op.kind === "rmdir" ? "empty folder" : op.type === "dir" ? "folder" : "file"}
         </div>
       </td>
       <td>
-        <PathPair from={op.from} to={op.to} />
+        {op.kind === "rmdir" ? <RemovePath path={op.from} /> : <PathPair from={op.from} to={op.to} />}
         <div className="small faint" style={{ marginTop: 2 }}>
           <span className="mono">{op.id}</span>
           {op.with?.length ? ` · +${op.with.length} sidecar${op.with.length > 1 ? "s" : ""}` : ""}
@@ -1069,7 +1108,7 @@ function OpRow({
         <div className="row" style={{ justifyContent: "flex-end", gap: 4 }}>
           {runnable && (
             <button className="btn btn-sm" disabled={disabled} onClick={onRun}>
-              {op.kind === "gather" ? "Gather" : "Move"}
+              {opVerb(op)}
             </button>
           )}
           {op.canUndo && (
@@ -1098,7 +1137,9 @@ function describeRecord(r: OrgRecord): string {
   const stepText = step
     ? step.action === "rename"
       ? `rename ${step.from} → ${step.to}`
-      : `${step.action} ${step.path}`
+      : step.action === "prune"
+        ? `remove empty folder ${step.path}`
+        : `${step.action} ${step.path}`
     : "";
   const drive = step ? ` [${step.branch.split("/").pop()}]` : "";
   switch (r.type) {
