@@ -37,7 +37,10 @@ ProtectHostname=true
 ProtectKernelTunables=false
 ProtectKernelModules=true
 ProtectControlGroups=true
-RestrictSUIDSGID=true
+# RestrictSUIDSGID would make systemd's seccomp filter refuse openat2
+# (ENOSYS), and Organise opens every path with openat2. The panel never
+# creates setuid/setgid files, so this costs nothing.
+RestrictSUIDSGID=false
 RestrictRealtime=true
 LockPersonality=true
 SystemCallArchitectures=native
