@@ -242,6 +242,11 @@ func recoverPanics(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer func() {
 			if err := recover(); err != nil {
+				// A deliberate abort (a stream that can't finish) must reach
+				// net/http so it resets the connection.
+				if err == http.ErrAbortHandler {
+					panic(err)
+				}
 				slog.Error("panic in handler", "err", err, "path", r.URL.Path)
 				http.Error(w, `{"error":"internal error"}`, http.StatusInternalServerError)
 			}

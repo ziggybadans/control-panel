@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -337,5 +339,39 @@ func TestTerminalDisabledWithoutLauncher(t *testing.T) {
 	rec = do(h, "GET", "/api/terminal", map[string]string{"X-CP": "1"})
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"enabled":false`) {
 		t.Errorf("terminal status while disabled: got %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+// Downloads must resume: a ranged request gets 206 with just that slice, and
+// a missing path is a 404 up front rather than an empty 200 zip.
+func TestFilesDownloadResume(t *testing.T) {
+	s := testServer(t, "none")
+	h := s.Handler()
+	root, _ := s.Files.Get("data")
+	body := strings.Repeat("0123456789", 1000)
+	if err := os.WriteFile(filepath.Join(root.Path, "big.bin"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := do(h, "GET", "/api/files/download?root=data&path=big.bin", nil)
+	if rec.Code != http.StatusOK || rec.Body.Len() != len(body) {
+		t.Fatalf("full download: %d, %d bytes", rec.Code, rec.Body.Len())
+	}
+	if rec.Header().Get("Accept-Ranges") != "bytes" {
+		t.Errorf("Accept-Ranges = %q, want bytes", rec.Header().Get("Accept-Ranges"))
+	}
+	if cd := rec.Header().Get("Content-Disposition"); !strings.HasPrefix(cd, "attachment;") {
+		t.Errorf("Content-Disposition = %q", cd)
+	}
+
+	rec = do(h, "GET", "/api/files/download?root=data&path=big.bin",
+		map[string]string{"Range": "bytes=9000-"})
+	if rec.Code != http.StatusPartialContent || rec.Body.String() != body[9000:] {
+		t.Errorf("resume: %d, %d bytes", rec.Code, rec.Body.Len())
+	}
+
+	rec = do(h, "GET", "/api/files/download?root=data&path=nope", nil)
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("missing path: got %d, want 404", rec.Code)
 	}
 }

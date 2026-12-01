@@ -7,6 +7,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"os"
 	"path"
 	"strings"
 
@@ -114,8 +115,10 @@ func (s *Server) handleFilesOp(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// GET /api/files/download?root=&path= — regular files stream raw; a
-// directory streams as an on-the-fly zip (nothing staged on disk).
+// GET /api/files/download?root=&path= — regular files are served with
+// range support (so a browser can resume an interrupted download instead of
+// leaving a stuck partial file); a directory streams as an on-the-fly zip
+// (nothing staged on disk).
 func (s *Server) handleFilesDownload(w http.ResponseWriter, r *http.Request) {
 	root, ok := s.fileRoot(w, r.URL.Query().Get("root"), false)
 	if !ok {
@@ -125,21 +128,18 @@ func (s *Server) handleFilesDownload(w http.ResponseWriter, r *http.Request) {
 
 	if f, info, err := mcfiles.OpenForDownload(root.Path, rel); err == nil {
 		defer f.Close()
-		name := path.Base(rel)
-		ctype := mime.TypeByExtension(path.Ext(name))
-		if ctype == "" {
-			ctype = "application/octet-stream"
+		serveDownload(w, r, path.Base(rel), info, f)
+		if !isResume(r) {
+			_ = s.record(r, "files.download", root.Name+":"+rel, "", nil)
 		}
-		w.Header().Set("Content-Type", ctype)
-		w.Header().Set("Content-Length", fmt.Sprint(info.Size()))
-		w.Header().Set("Content-Disposition",
-			fmt.Sprintf("attachment; filename*=UTF-8''%s", url.PathEscape(name)))
-		_, _ = io.Copy(w, f)
-		_ = s.record(r, "files.download", root.Name+":"+rel, "", nil)
 		return
 	}
 
 	// Not a regular file: try a directory zip stream.
+	if _, err := files.ZipSource(root.Path, rel); err != nil {
+		writeErr(w, http.StatusNotFound, "%s", err)
+		return
+	}
 	name := path.Base(strings.TrimSuffix(rel, "/"))
 	if rel == "" || name == "." || name == "/" {
 		name = root.Name
@@ -147,12 +147,38 @@ func (s *Server) handleFilesDownload(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/zip")
 	w.Header().Set("Content-Disposition",
 		fmt.Sprintf("attachment; filename*=UTF-8''%s.zip", url.PathEscape(name)))
+	w.Header().Set("Cache-Control", "no-store")
 	if err := files.StreamZip(r.Context(), root.Path, rel, w); err != nil {
-		// Headers may already be gone; log through audit and cut the stream.
 		_ = s.record(r, "files.download", root.Name+":"+rel, "zip", err)
-		return
+		// The 200 and part of the zip are already sent. Ending the handler
+		// normally would close the response cleanly and the browser would
+		// keep a truncated zip as if it were complete; aborting resets the
+		// connection so the download shows as failed instead.
+		panic(http.ErrAbortHandler)
 	}
 	_ = s.record(r, "files.download", root.Name+":"+rel, "zip", nil)
+}
+
+// serveDownload sends a regular file as an attachment. http.ServeContent
+// supplies Content-Length, Last-Modified and Range / If-Range handling, so
+// interrupted downloads can resume where they stopped.
+func serveDownload(w http.ResponseWriter, r *http.Request, name string, info os.FileInfo, f io.ReadSeeker) {
+	ctype := mime.TypeByExtension(path.Ext(name))
+	if ctype == "" {
+		ctype = "application/octet-stream"
+	}
+	w.Header().Set("Content-Type", ctype)
+	w.Header().Set("Content-Disposition",
+		fmt.Sprintf("attachment; filename*=UTF-8''%s", url.PathEscape(name)))
+	w.Header().Set("Cache-Control", "no-store")
+	http.ServeContent(w, r, name, info.ModTime(), f)
+}
+
+// isResume reports a ranged request that doesn't start at the beginning,
+// i.e. a browser resuming a download: not worth a second audit entry.
+func isResume(r *http.Request) bool {
+	rg := r.Header.Get("Range")
+	return rg != "" && !strings.HasPrefix(rg, "bytes=0-")
 }
 
 // POST /api/files/upload?root=&path=&overwrite=1 (multipart)
