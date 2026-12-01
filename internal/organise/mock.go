@@ -108,11 +108,8 @@ func mockPlan(eng *engine) (*Plan, error) {
 			return Expect{Type: "file"}
 		}
 		e := Expect{Type: stats[0].Type}
-		var newest int64
-		for _, st := range stats {
-			newest = max(newest, st.MtimeNs)
-		}
-		e.MtimeNs = &newest
+		shown := mergedMtime(stats) // what a planner sees through mergerfs
+		e.MtimeNs = &shown
 		if e.Type == "file" {
 			size := stats[0].Size
 			e.Size = &size
