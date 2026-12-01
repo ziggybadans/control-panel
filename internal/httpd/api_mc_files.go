@@ -2,11 +2,8 @@ package httpd
 
 import (
 	"context"
-	"fmt"
 	"io"
-	"mime"
 	"net/http"
-	"net/url"
 	"os"
 	"path"
 	"strings"
@@ -115,17 +112,10 @@ func (s *Server) handleMCFilesDownload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer f.Close()
-	name := path.Base(rel)
-	ctype := mime.TypeByExtension(path.Ext(name))
-	if ctype == "" {
-		ctype = "application/octet-stream"
+	serveDownload(w, r, path.Base(rel), info, f)
+	if !isResume(r) {
+		_ = s.record(r, "mc.file.download", id+":"+rel, "", nil)
 	}
-	w.Header().Set("Content-Type", ctype)
-	w.Header().Set("Content-Length", fmt.Sprint(info.Size()))
-	w.Header().Set("Content-Disposition",
-		fmt.Sprintf("attachment; filename*=UTF-8''%s", url.PathEscape(name)))
-	_, _ = io.Copy(w, f)
-	_ = s.record(r, "mc.file.download", id+":"+rel, "", nil)
 }
 
 // POST /api/minecraft/{id}/files/upload?path=&overwrite= (multipart)

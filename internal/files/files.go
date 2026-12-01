@@ -55,18 +55,29 @@ func (s *Service) Get(name string) (Root, error) {
 // StreamZip writes a zip of the file or directory at rel directly to w
 // (nothing is staged on disk). Entries are stored uncompressed: downloads
 // are LAN-bound and mostly media, so raw throughput beats deflate.
+//
+// Anything inside the tree that can't be read (a folder or file without
+// permission, a file that vanished) is skipped rather than ending the stream
+// early, so one unreadable item doesn't cut the zip short. An error is only
+// returned when the walk itself can't go on, or writing to w fails.
 func StreamZip(ctx context.Context, root, rel string, w io.Writer) error {
-	src, err := mcfiles.Resolve(root, rel, true)
+	src, err := ZipSource(root, rel)
 	if err != nil {
 		return err
 	}
 	zw := zip.NewWriter(w)
 	err = filepath.WalkDir(src, func(path string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		if err != nil {
+			if path == src {
+				return err
+			}
+			if d != nil && d.IsDir() {
+				return filepath.SkipDir // unreadable folder: leave it out
+			}
+			return nil
 		}
 		relInSrc, err := filepath.Rel(src, path)
 		if err != nil {
@@ -79,10 +90,6 @@ func StreamZip(ctx context.Context, root, rel string, w io.Writer) error {
 			}
 			name = filepath.Base(src) // zipping a single regular file
 		}
-		info, err := d.Info()
-		if err != nil {
-			return err
-		}
 		if d.IsDir() {
 			// Kernel pseudo-filesystems (/proc, /sys, /dev, /run…) are not
 			// user data, and some of their files lie about being regular
@@ -93,7 +100,18 @@ func StreamZip(ctx context.Context, root, rel string, w io.Writer) error {
 			_, err := zw.Create(name + "/")
 			return err
 		}
-		if !info.Mode().IsRegular() {
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		// Open before writing the entry header, so an unreadable file is
+		// left out instead of appearing empty.
+		f, err := os.Open(path)
+		if err != nil {
+			return nil
+		}
+		defer f.Close()
+		info, err := f.Stat()
+		if err != nil || !info.Mode().IsRegular() {
 			return nil
 		}
 		hdr, err := zip.FileInfoHeader(info)
@@ -106,16 +124,24 @@ func StreamZip(ctx context.Context, root, rel string, w io.Writer) error {
 		if err != nil {
 			return err
 		}
-		f, err := os.Open(path)
-		if err != nil {
-			return nil // unreadable file: skip rather than abort mid-stream
-		}
 		_, err = io.Copy(entry, f)
-		f.Close()
 		return err
 	})
 	if err != nil {
 		return err
 	}
 	return zw.Close()
+}
+
+// ZipSource resolves what StreamZip would read, so a caller can refuse a
+// bad path with a proper error before it starts a download response.
+func ZipSource(root, rel string) (string, error) {
+	src, err := mcfiles.Resolve(root, rel, true)
+	if err != nil {
+		return "", err
+	}
+	if _, err := os.Stat(src); err != nil {
+		return "", err
+	}
+	return src, nil
 }
