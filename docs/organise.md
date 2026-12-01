@@ -116,9 +116,13 @@ organise:
   as download folders an app cleans up. A copy there is never accepted as a
   keeper.
 - **mergerfs `func.getattr=newest`** is required. Folder change detection
-  compares the newest modification time across drives, which is what the
-  planner sees only under that policy. With any other policy, runs are
-  blocked.
+  works out, from the copies on each drive, the folder time mergerfs shows
+  under that policy, which is what the planner saw. mergerfs (checked
+  against 2.33.5) compares whole seconds only: of the copies with the newest
+  second, the one on the later branch in mergerfs's branch order wins, and
+  its time is shown with its own nanoseconds. That isn't always the copy
+  with the most nanoseconds, so the engine follows the same rule. With any
+  other policy, runs are blocked.
 - **Where plans live:** plans and journals are under
   `<data_dir>/organise/`. A plan deleted from the list goes to `.trash`,
   along with its journal.
@@ -207,8 +211,9 @@ relative to the root, with no leading or trailing slash and no `.`/`..`.
 - `id`s (plan, batch, op): 1–100 of `a-z 0-9 . _ -`, unique. A plan id can
   only be imported once.
 - `expect`: files need `size` and `mtimeNs`. Folders need both `mtimeNs`
-  and `children`. `mtimeNs` is compared with the newest modification time
-  across the drives (what mergerfs shows with `func.getattr=newest`), and
+  and `children`. A folder's `mtimeNs` is compared with the time mergerfs
+  shows for it with `func.getattr=newest` (the copy with the newest whole
+  second, the later branch on a tie; see Setting it up), and
   `children` is the number of entries directly inside. Folder times only
   move in coarse kernel ticks, so the count catches quick edits the time
   misses. `bytes` is display only.

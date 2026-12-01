@@ -81,15 +81,12 @@ func (p *pool) expect(rel string) Expect {
 		p.t.Fatalf("expect %s: not found", rel)
 	}
 	e := Expect{Type: stats[0].Type}
-	var newest int64
-	for _, st := range stats {
-		newest = max(newest, st.MtimeNs)
-	}
 	if e.Type == "file" {
 		size, mt := stats[0].Size, stats[0].MtimeNs
 		e.Size, e.MtimeNs = &size, &mt
 	} else {
-		e.MtimeNs = &newest
+		shown := mergedMtime(stats) // what the planner sees through mergerfs
+		e.MtimeNs = &shown
 		n, _ := eng.countChildren(idx, rel)
 		e.Children = &n
 	}

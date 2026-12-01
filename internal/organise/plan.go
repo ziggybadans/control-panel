@@ -101,9 +101,9 @@ type Expect struct {
 	// Size in bytes (files, required).
 	Size *int64 `json:"size,omitempty"`
 	// MtimeNs is the modification time in Unix nanoseconds (required). For
-	// folders it is compared with the newest modification time of that
-	// folder across the branches (what mergerfs reports with
-	// func.getattr=newest).
+	// folders it is compared with the time mergerfs reports with
+	// func.getattr=newest: the copy with the newest whole second, the later
+	// branch on a tie, with that copy's nanoseconds (see mergedMtime).
 	MtimeNs *int64 `json:"mtimeNs,omitempty"`
 	// Children is the number of entries directly inside a folder (required
 	// for folders; names merged across branches). Folder mtimes only move

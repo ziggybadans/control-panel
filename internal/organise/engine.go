@@ -334,14 +334,10 @@ func (e *engine) plan(ctx context.Context, op *Op, verify bool, progress func(do
 				mainNode, mainBi = n, srcs[0]
 			}
 		case "dir":
-			if it.Expect.MtimeNs != nil {
-				var newest int64
-				for _, n := range nodes {
-					newest = max(newest, n.MtimeNs)
-				}
-				if newest != *it.Expect.MtimeNs {
-					return nil, fmt.Errorf("%s changed since the plan was made (something was added, removed or renamed inside it)", it.From)
-				}
+			// Compared with the time mergerfs shows for the folder, which is
+			// what the planner recorded (see mergedMtime).
+			if it.Expect.MtimeNs != nil && mergedMtime(nodes) != *it.Expect.MtimeNs {
+				return nil, fmt.Errorf("%s changed since the plan was made (something was added, removed or renamed inside it)", it.From)
 			}
 			if it.Expect.Children != nil {
 				n, err := e.countChildren(srcs, it.From)
@@ -446,6 +442,35 @@ func (e *engine) attrsFor(bi int, d string) (DirAttrs, error) {
 		}
 	}
 	return DirAttrs{}, fmt.Errorf("can't work out permissions for new folder %s", d)
+}
+
+// mergedMtime is the modification time mergerfs shows for a path held by
+// these copies when func.getattr=newest, which is what the planner sees.
+// nodes must be in branch order, as locate returns them; for a mergerfs
+// root that is mergerfs's own live branch order.
+//
+// mergerfs (checked against 2.33.5, src/policy_newest.cpp) compares whole
+// seconds only, lets a later branch win a tie, and then reports that
+// branch's full timestamp. So when copies share a second, the time shown is
+// the last of them, which isn't always the one with the most nanoseconds.
+func mergedMtime(nodes []node) int64 {
+	var shown, best int64
+	for i, n := range nodes {
+		if sec := unixSec(n.MtimeNs); i == 0 || sec >= best {
+			best, shown = sec, n.MtimeNs
+		}
+	}
+	return shown
+}
+
+// unixSec is the whole-second part of a time in Unix nanoseconds (st_mtime
+// of st_mtim), rounding down before 1970 as the kernel does.
+func unixSec(ns int64) int64 {
+	s := ns / 1e9
+	if ns%1e9 < 0 {
+		s--
+	}
+	return s
 }
 
 func (e *engine) countChildren(srcs []int, rel string) (int, error) {

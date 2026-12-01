@@ -102,8 +102,9 @@ func inspectRoot(rc RootConfig) Root {
 				strings.Join(rc.Branches, ", "), branchList(info.branches))
 			return r
 		}
-		// Folder change detection compares the newest mtime across drives,
-		// which is what clients (and the planner) see only with this policy.
+		// Folder change detection works out the folder time this policy
+		// shows clients (and the planner), from the copies on each drive in
+		// this branch order (see mergedMtime).
 		if info.getattr != "" && info.getattr != "newest" {
 			r.Problem = fmt.Sprintf("mergerfs reports folder times with func.getattr=%s; the checks need func.getattr=newest", info.getattr)
 			return r
