@@ -20,8 +20,11 @@
 //   - paths are resolved without following symbolic links (openat2 on
 //     Linux), and undo/recovery act only on the same inode that moved.
 //
-// The only removal this package performs is rmdir of an empty folder it
-// created itself, which the kernel refuses for any folder with content.
+// The only removals this package performs are rmdir of an empty folder:
+// one it created itself, or one an "rmdir" op names (a folder a move or a
+// gather emptied). The kernel refuses rmdir of any folder with content, so
+// no file and no non-empty folder can be removed; an rmdir op's undo
+// recreates the folder with its permissions and owner.
 package organise
 
 import (
@@ -69,6 +72,11 @@ type Batch struct {
 const (
 	KindMove   = "move"
 	KindGather = "gather"
+	// KindRmdir removes one empty folder (From; no To). It refuses unless
+	// the folder is still there, still a folder and empty on every drive
+	// when it runs; the kernel refuses a folder with anything in it anyway.
+	// Its undo recreates the folder.
+	KindRmdir = "rmdir"
 )
 
 // Op is one unit of work: a move of From to To, plus its macOS "._name"
@@ -255,6 +263,11 @@ func (p *Plan) Validate(rules *Rules) (warnings []string, err error) {
 	tos := map[string]string{}
 	var keepers [][2]string // {keeper path, op id}
 	var moveFroms []string
+	type placed struct {
+		path, op string
+		pos      int
+	}
+	var rmdirs, touched []placed // rmdir folders; every path any op touches
 	gathers := 0
 	nops := 0
 
@@ -284,6 +297,40 @@ func (p *Plan) Validate(rules *Rules) (warnings []string, err error) {
 			}
 			opIDs[op.ID] = true
 
+			if op.Kind == KindRmdir {
+				if op.To != "" {
+					bad("%s: rmdir ops have no destination (leave out to)", w)
+				}
+				if len(op.With) > 0 {
+					bad("%s: rmdir ops have no companions", w)
+				}
+				if op.Keeper != nil {
+					bad("%s: only gather ops have a keeper", w)
+				}
+				if e := op.Expect.checkRmdir(); e != nil {
+					bad("%s expect: %s", w, e)
+				}
+				if e := checkRel(op.From); e != nil {
+					bad("%s from: %s", w, e)
+					continue
+				}
+				if prev, dup := froms[op.From]; dup {
+					bad("%s: %s is already taken by op %q", w, op.From, prev)
+				}
+				froms[op.From] = op.ID
+				if dupDir != "" && (within(op.From, dupDir) || within(dupDir, op.From)) {
+					bad("%s: plans don't remove the duplicates folder or anything in it", w)
+				}
+				if rules != nil {
+					for _, e := range rules.rmdirViolations(op.From) {
+						bad("%s: %s", w, e)
+					}
+				}
+				rmdirs = append(rmdirs, placed{op.From, op.ID, nops})
+				touched = append(touched, placed{op.From, op.ID, nops})
+				continue
+			}
+
 			for _, c := range op.With {
 				if c.From != sidecarOf(op.From) || c.To != sidecarOf(op.To) {
 					bad("%s: a companion can only be the ._ sidecar of %s (to %s)", w, op.From, sidecarOf(op.To))
@@ -306,7 +353,7 @@ func (p *Plan) Validate(rules *Rules) (warnings []string, err error) {
 					bad("%s: gather ops need a keeper", w)
 				}
 			default:
-				bad("%s: kind must be %q or %q", w, KindMove, KindGather)
+				bad("%s: kind must be %q, %q or %q", w, KindMove, KindGather, KindRmdir)
 			}
 
 			for ii, it := range op.Items() {
@@ -360,6 +407,7 @@ func (p *Plan) Validate(rules *Rules) (warnings []string, err error) {
 				if op.Kind == KindMove {
 					moveFroms = append(moveFroms, it.From)
 				}
+				touched = append(touched, placed{it.From, op.ID, nops}, placed{it.To, op.ID, nops})
 				if rules != nil {
 					for _, e := range rules.violations(it.From, it.To) {
 						bad("%s: %s", iw, e)
@@ -445,13 +493,30 @@ func (p *Plan) Validate(rules *Rules) (warnings []string, err error) {
 	for _, f := range moveFroms {
 		moveSet[f] = true
 	}
-	sort.Strings(moveFroms)
-	for _, f := range moveFroms {
+	nested := append([]string{}, moveFroms...)
+	for _, r := range rmdirs {
+		nested = append(nested, r.path)
+	}
+	sort.Strings(nested)
+	for _, f := range nested {
 		for a := parentOf(f); a != ""; a = parentOf(a) {
 			if moveSet[a] {
 				warnings = append(warnings, fmt.Sprintf(
 					"%s is inside %s, which another op moves: order matters, and the later op will refuse if its source is gone",
 					f, a))
+				break
+			}
+		}
+	}
+	// A folder can only be removed once everything inside it has gone, so
+	// an rmdir op placed before an op that touches something inside its
+	// folder will refuse (children first, then parents).
+	for _, r := range rmdirs {
+		for _, o := range touched {
+			if o.op != r.op && o.path != r.path && within(o.path, r.path) && o.pos > r.pos {
+				warnings = append(warnings, fmt.Sprintf(
+					"op %q removes %s before op %q, which touches %s inside it: it will refuse because the folder isn't empty yet",
+					r.op, r.path, o.op, o.path))
 				break
 			}
 		}
@@ -507,6 +572,36 @@ func (e Expect) check() error {
 		return errors.New(`type must be "file" or "dir"`)
 	}
 	return nil
+}
+
+// checkRmdir: an rmdir op's expect is only {"type": "dir"}. What it checks
+// happens when it runs (still there, the same folder, empty on every
+// drive); a plan-time time or entry count would only go stale as other ops
+// empty the folder.
+func (e Expect) checkRmdir() error {
+	if e.Type != "dir" {
+		return errors.New(`an rmdir op removes a folder: type must be "dir"`)
+	}
+	if e.Size != nil || e.MtimeNs != nil || e.Children != nil || e.Bytes != nil {
+		return errors.New("an rmdir op checks the folder is empty when it runs; leave size, mtimeNs, children and bytes out")
+	}
+	return nil
+}
+
+// rmdirViolations reports why removing dir would break the root's rules.
+func (r *Rules) rmdirViolations(dir string) []string {
+	var out []string
+	for _, p := range r.Protect {
+		if within(dir, p) || within(p, dir) {
+			out = append(out, fmt.Sprintf("%s is protected (%s), so it isn't removed", dir, p))
+		}
+	}
+	for _, p := range r.Pin {
+		if within(p, dir) {
+			out = append(out, fmt.Sprintf("%s is pinned in place, so it isn't removed", p))
+		}
+	}
+	return out
 }
 
 // violations reports how a move from -> to breaks the root's rules.

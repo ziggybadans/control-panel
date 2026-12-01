@@ -16,6 +16,11 @@ const (
 	actRename = "rename" // renameat2(RENAME_NOREPLACE) on one branch
 	actMkdir  = "mkdir"  // create a folder (never an existing one)
 	actRmdir  = "rmdir"  // remove a folder this engine created, only if empty
+	// actPrune removes an empty folder an rmdir op names: only that same
+	// folder (by inode), and only if empty, which the kernel enforces.
+	// Unlike actRmdir it fails, rather than leaving the folder in place,
+	// when the folder isn't empty, isn't the one checked, or is gone.
+	actPrune = "prune"
 )
 
 // Step is one atomic change on one branch. Paths are root-relative.
@@ -39,6 +44,9 @@ type DirAttrs struct {
 	Mode uint32 `json:"mode"`
 	UID  int    `json:"uid"`
 	GID  int    `json:"gid"`
+	// MtimeNs, when set, is the folder's original time, restored (best
+	// effort) when a removed folder is recreated by an undo.
+	MtimeNs int64 `json:"mtimeNs,omitempty"`
 }
 
 // Stat is what a path looked like.
@@ -55,7 +63,7 @@ func (s Step) inverse() Step {
 		return Step{Action: actRename, Branch: s.Branch, From: s.To, To: s.From, Ino: s.Ino}
 	case actMkdir:
 		return Step{Action: actRmdir, Branch: s.Branch, Path: s.Path, Attrs: s.Attrs, Ino: s.Ino}
-	case actRmdir:
+	case actRmdir, actPrune:
 		return Step{Action: actMkdir, Branch: s.Branch, Path: s.Path, Attrs: s.Attrs}
 	}
 	return s
@@ -227,6 +235,29 @@ func (e *engine) apply(s *Step, inv involvement) (happened bool, err error) {
 	case actRmdir:
 		removed, err := fsRmdir(e.branch(bi), s.Path, s.Ino)
 		return removed, err
+
+	case actPrune:
+		// Never without the inode checked moments ago: that's what makes
+		// sure it's the same empty folder, not one put in its place.
+		if s.Ino == 0 {
+			return false, fmt.Errorf("no folder identity recorded for %s, so it isn't removed", s.Path)
+		}
+		removed, err := fsRmdir(e.branch(bi), s.Path, s.Ino)
+		switch {
+		case errors.Is(err, errNotEmpty):
+			n := 0
+			if names, lerr := fsNames(e.branch(bi), s.Path); lerr == nil {
+				n = len(names)
+			}
+			return false, fmt.Errorf("%s isn't empty any more on %s (%s), so it stays", s.Path, filepath.Base(e.branch(bi)), entries(n))
+		case errors.Is(err, errNotOurs):
+			return false, fmt.Errorf("%s on %s isn't the folder that was checked, so it stays", s.Path, filepath.Base(e.branch(bi)))
+		case err != nil:
+			return false, err
+		case !removed:
+			return false, fmt.Errorf("%s isn't on %s any more", s.Path, filepath.Base(e.branch(bi)))
+		}
+		return true, nil
 	}
 	return false, fmt.Errorf("unknown step %q", s.Action)
 }
@@ -268,6 +299,9 @@ type plannedOp struct {
 func (e *engine) plan(ctx context.Context, op *Op, verify bool, progress func(done, total int64)) (*plannedOp, error) {
 	if e.root.Problem != "" {
 		return nil, errors.New(e.root.Problem)
+	}
+	if op.Kind == KindRmdir {
+		return e.planRmdir(op)
 	}
 	for _, w := range op.With {
 		if w.From != sidecarOf(op.From) || w.To != sidecarOf(op.To) {
@@ -388,6 +422,61 @@ func (e *engine) plan(ctx context.Context, op *Op, verify bool, progress func(do
 	}
 	out.drives = len(drives)
 	return out, nil
+}
+
+// planRmdir checks an rmdir op against the disk: the folder must be there,
+// a real folder (not a symlink or a file) on every drive that has it, on no
+// read-only drive, outside the duplicates folder and the root's protected
+// and pinned paths, and empty on every drive right now. Its plan-time time
+// and entry count aren't compared: removing what was inside changed both.
+// Each step carries the inode seen here, and the removal refuses any other.
+func (e *engine) planRmdir(op *Op) (*plannedOp, error) {
+	if len(op.With) > 0 || op.To != "" || op.Keeper != nil {
+		return nil, errors.New("an rmdir op removes one folder: no destination, companion or keeper")
+	}
+	if err := checkRel(op.From); err != nil {
+		return nil, err
+	}
+	if v := e.root.rules().rmdirViolations(op.From); len(v) > 0 {
+		return nil, errors.New(v[0])
+	}
+	if d := e.dupDir; d != "" && (within(op.From, d) || within(d, op.From)) {
+		return nil, fmt.Errorf("%s is the duplicates folder or inside it; plans don't remove those", op.From)
+	}
+	srcs, nodes, err := e.locate(op.From)
+	if err != nil {
+		return nil, err
+	}
+	if len(srcs) == 0 {
+		return nil, fmt.Errorf("%s isn't there any more", op.From)
+	}
+	for k, n := range nodes {
+		if n.Type != "dir" {
+			return nil, fmt.Errorf("%s is a %s on %s, not a folder, so it isn't removed", op.From, n.Type, filepath.Base(e.branch(srcs[k])))
+		}
+		if e.root.Branches[srcs[k]].Mode == "RO" {
+			return nil, fmt.Errorf("%s is on read-only branch %s", op.From, e.branch(srcs[k]))
+		}
+	}
+	if n, err := e.countChildren(srcs, op.From); err != nil {
+		return nil, err
+	} else if n > 0 {
+		return nil, fmt.Errorf("%s isn't empty: %s", op.From, entries(n))
+	}
+	out := &plannedOp{drives: len(srcs)}
+	for k, bi := range srcs {
+		a := nodes[k].Attrs
+		a.MtimeNs = nodes[k].MtimeNs
+		out.steps = append(out.steps, Step{Action: actPrune, Branch: e.branch(bi), Path: op.From, Ino: nodes[k].Ino, Attrs: &a})
+	}
+	return out, nil
+}
+
+func entries(n int) string {
+	if n == 1 {
+		return "1 entry"
+	}
+	return fmt.Sprintf("%d entries", n)
 }
 
 // missingParents lists the folders above rel that branch bi lacks,
@@ -609,6 +698,16 @@ func (e *engine) compare(ctx context.Context, aBi int, aRel string, aWant *node,
 // is now a file on one drive and a folder on another (mergerfs would hide
 // one of them).
 func (e *engine) verifyPost(op *Op, steps []Step) error {
+	if op.Kind == KindRmdir {
+		// Gone from every drive: a copy left on one would still show in
+		// the pool.
+		if where, err := e.existsAnywhere(op.From); err != nil {
+			return err
+		} else if where != "" {
+			return fmt.Errorf("%s is still on %s", op.From, where)
+		}
+		return nil
+	}
 	for _, s := range steps {
 		if s.Action != actRename {
 			continue

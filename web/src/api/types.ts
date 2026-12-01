@@ -659,7 +659,8 @@ export interface OrgCheck {
 export interface OrgOp {
   id: string;
   batch: string;
-  kind: "move" | "gather";
+  /** rmdir: remove an empty folder (from; to is empty). */
+  kind: "move" | "gather" | "rmdir";
   from: string;
   to: string;
   type: "file" | "dir";

@@ -567,6 +567,8 @@ func (s *Service) runOne(ctx context.Context, ps *planState, eng *engine, rc Roo
 		}
 	}
 	switch {
+	case ferr == nil && op.Kind == KindRmdir:
+		state, msg = StateDone, fmt.Sprintf("removed the empty folder (%s)", plural(pl.drives, "drive"))
 	case ferr == nil:
 		state, msg = StateDone, fmt.Sprintf("moved (%s)", plural(pl.drives, "drive"))
 	case rberr == nil:
@@ -612,7 +614,11 @@ func (s *Service) Run(ctx context.Context, id string, sel Selection, by string, 
 			}
 		}
 		s.setCurrent(ps, ref.op.ID)
-		out(fmt.Sprintf("[%d/%d] %s  %s -> %s", i+1, len(refs), ref.op.ID, ref.op.From, ref.op.To))
+		if ref.op.Kind == KindRmdir {
+			out(fmt.Sprintf("[%d/%d] %s  remove empty folder %s", i+1, len(refs), ref.op.ID, ref.op.From))
+		} else {
+			out(fmt.Sprintf("[%d/%d] %s  %s -> %s", i+1, len(refs), ref.op.ID, ref.op.From, ref.op.To))
+		}
 		state, msg, stop := s.runOne(ctx, ps, eng, rc, ref.op, by, out)
 		s.setCurrent(ps, "")
 		s.notify(id)
@@ -639,7 +645,7 @@ func (s *Service) Run(ctx context.Context, id string, sel Selection, by string, 
 			return fmt.Errorf("op %s needs attention: %s", ref.op.ID, msg)
 		}
 	}
-	out(fmt.Sprintf("Finished: %d moved, %d refused or failed, %d skipped (already done or needing attention).", done, failed, skipped))
+	out(fmt.Sprintf("Finished: %d done, %d refused or failed, %d skipped (already done or needing attention).", done, failed, skipped))
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -664,6 +670,22 @@ func (s *Service) undoOne(ps *planState, eng *engine, op *Op, by string, out fun
 		inverses = append(inverses, done[i].inverse())
 	}
 	for i, inv := range inverses {
+		if inv.Action == actMkdir && op.Kind == KindRmdir {
+			// Recreating a removed folder needs its parent: undo the op that
+			// removed the parent first (Undo all does, last op first).
+			if p := parentOf(inv.Path); p != "" {
+				bi := eng.branchIndex(inv.Branch)
+				if bi < 0 {
+					return s.undoRefused(ps, op, fmt.Sprintf("branch %s is no longer part of the pool", inv.Branch), by)
+				}
+				if n, ok, err := eng.lstat(bi, p); err != nil {
+					return s.undoRefused(ps, op, err.Error(), by)
+				} else if !ok || n.Type != "dir" {
+					return s.undoRefused(ps, op, fmt.Sprintf("its parent folder %s isn't on %s; undo the op that removed it first", p, inv.Branch), by)
+				}
+			}
+			continue
+		}
 		if inv.Action != actRename {
 			continue
 		}
@@ -700,6 +722,8 @@ func (s *Service) undoOne(ps *planState, eng *engine, op *Op, by string, out fun
 	var state OpState
 	var msg string
 	switch {
+	case ferr == nil && op.Kind == KindRmdir:
+		state, msg = StateUndone, "recreated the folder"
 	case ferr == nil:
 		state, msg = StateUndone, "moved back"
 	case rberr == nil:
@@ -798,7 +822,7 @@ func (s *Service) Recover(ctx context.Context, id, opID, by string, out func(str
 		// Rollback steps are judged through the forward steps they
 		// reversed; a step recorded as failed never happened (renames are
 		// atomic).
-		if sr.undo || sr.status == "existed" || (sr.status == "fail" && sr.step.Action == actRename) {
+		if sr.undo || sr.status == "existed" || (sr.status == "fail" && (sr.step.Action == actRename || sr.step.Action == actPrune)) {
 			continue
 		}
 		step := sr.step
@@ -834,6 +858,14 @@ func (s *Service) Recover(ctx context.Context, id, opID, by string, out func(str
 			}
 		case actRmdir:
 			if _, ok, _ := eng.lstat(bi, step.Path); !ok {
+				inEffect = append(inEffect, step)
+			}
+		case actPrune:
+			// Gone from that drive: the removal happened (rmdir is atomic),
+			// so the folder is recreated. Still there: it never happened.
+			if _, ok, err := eng.lstat(bi, step.Path); err != nil {
+				return s.recoverRefused(ps, opID, err.Error(), by, out)
+			} else if !ok {
 				inEffect = append(inEffect, step)
 			}
 		}

@@ -75,6 +75,17 @@ func SeedMock(dataDir string) (RootConfig, []byte, error) {
 			return rc, nil, err
 		}
 	}
+	// Folders an earlier cleanup emptied: one on both drives, and one
+	// holding only an empty folder (removed child first, then parent).
+	for _, d := range []struct{ disk, rel string }{
+		{disk1, "users/ziggy/Backups/Old Exports"},
+		{disk2, "users/ziggy/Backups/Old Exports"},
+		{disk2, "users/ziggy/Media/Unused/Empty"},
+	} {
+		if err := os.MkdirAll(filepath.Join(d.disk, filepath.FromSlash(d.rel)), 0o755); err != nil {
+			return rc, nil, err
+		}
+	}
 	// Folder times last: writing files above bumped them.
 	for _, d := range []string{disk1, disk2} {
 		_ = filepath.Walk(d, func(p string, fi os.FileInfo, err error) error {
@@ -131,6 +142,10 @@ func mockPlan(eng *engine) (*Plan, error) {
 	}
 	move := func(id, from, to, note string) Op {
 		return Op{ID: id, Kind: KindMove, From: from, To: to, Expect: expect(from), Note: note}
+	}
+	rmdir := func(id, dir, note string) Op {
+		_ = expect(dir) // it must exist
+		return Op{ID: id, Kind: KindRmdir, From: dir, Expect: Expect{Type: "dir"}, Note: note}
 	}
 	const mixed = "users/ziggy/Media/2022/Mixed/Media/Videos/Road Trip/"
 	const organised = "users/ziggy/Media/2022/Videos/Road Trip/"
@@ -189,6 +204,15 @@ func mockPlan(eng *engine) (*Plan, error) {
 					gather("dup-gx010001", "GX010001.MP4", false),
 					gather("dup-gx010002", "GX010002.MP4", true),
 					gather("dup-gx010003", "GX010003.MP4", false),
+				},
+			},
+			{
+				ID: "empty-folders", Title: "Folders an earlier cleanup emptied",
+				Notes: "Each is removed only if it's still empty, children before parents. Undo recreates it.",
+				Ops: []Op{
+					rmdir("empty-old-exports", "users/ziggy/Backups/Old Exports", "on both drives"),
+					rmdir("empty-unused-inner", "users/ziggy/Media/Unused/Empty", ""),
+					rmdir("empty-unused", "users/ziggy/Media/Unused", "after the folder inside it"),
 				},
 			},
 		},
