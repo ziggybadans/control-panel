@@ -360,6 +360,25 @@ func (s *Server) clientIP(r *http.Request) string {
 	return host
 }
 
+// secureRequest reports whether the browser reached the panel over HTTPS:
+// directly (tls.cert set), or through a trusted proxy such as tailscale
+// serve or caddy that says so in X-Forwarded-Proto. Decides the session
+// cookie's Secure flag.
+func (s *Server) secureRequest(r *http.Request) bool {
+	if r.TLS != nil {
+		return true
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	if !s.isTrustedProxy(host) {
+		return false
+	}
+	proto, _, _ := strings.Cut(r.Header.Get("X-Forwarded-Proto"), ",")
+	return strings.EqualFold(strings.TrimSpace(proto), "https")
+}
+
 func (s *Server) isTrustedProxy(host string) bool {
 	ip := net.ParseIP(host)
 	if ip == nil {

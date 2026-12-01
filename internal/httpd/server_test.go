@@ -175,6 +175,26 @@ func TestClientIPTrustedProxies(t *testing.T) {
 	}
 }
 
+func TestSecureRequestViaProxy(t *testing.T) {
+	s := testServer(t, "password")
+	req := httptest.NewRequest("POST", "/api/auth/login", nil)
+	req.RemoteAddr = "127.0.0.1:5555"
+	req.Header.Set("X-Forwarded-Proto", "https")
+	// Not a trusted proxy: the header is anyone's to send.
+	if s.secureRequest(req) {
+		t.Error("X-Forwarded-Proto honored from an untrusted address")
+	}
+	s.Cfg.TrustedProxies = []string{"127.0.0.1/32"}
+	s.trustedProxies = s.Cfg.TrustedProxyNets()
+	if !s.secureRequest(req) {
+		t.Error("https via trusted proxy not seen as secure")
+	}
+	req.Header.Set("X-Forwarded-Proto", "http")
+	if s.secureRequest(req) {
+		t.Error("plain http via trusted proxy seen as secure")
+	}
+}
+
 func doBody(h http.Handler, method, path, body string, headers map[string]string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")

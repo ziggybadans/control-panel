@@ -11,9 +11,12 @@ listen: "0.0.0.0:9090"
 # Runtime state: sessions, audit log, UI preferences, minecraft overrides.
 data_dir: /var/lib/control-panel
 
-# Reverse proxies (IPs or CIDRs) allowed to set X-Forwarded-For. Only needed
-# when the panel sits behind nginx/caddy/traefik: it makes login rate limits
-# and the audit log see real client addresses instead of the proxy's.
+# Reverse proxies (IPs or CIDRs) allowed to set X-Forwarded-For and
+# X-Forwarded-Proto. Only needed when the panel sits behind tailscale serve,
+# nginx, caddy or traefik: login rate limits and the audit log then see real
+# client addresses, and the session cookie is marked Secure over HTTPS.
+# For HTTPS over Tailscale (no browser "insecure download" holds), run
+# `sudo tailscale serve --bg 9090` and trust 127.0.0.1.
 trusted_proxies: []
 #  - 127.0.0.1
 #  - 10.0.0.0/8
