@@ -6,6 +6,11 @@
 // journaled, finished ops can be undone, and interrupted ones recovered.
 // Runs, undos and deletes confirm server-side with the plan id (the page
 // sends it; Run all, undos and deletes have the user type it first).
+//
+// Layout: one plan at a time (picked from a modal in the topbar), a compact
+// plan card, one-line batches and two-line ops. Detail that doesn't need to
+// be on screen (op ids, keepers, notes, what each action does) lives in
+// hover popups.
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -28,16 +33,27 @@ import { useJobs, useOrganiseRev } from "../state/live";
 import { EmptyState, Spinner } from "../ui/bits";
 import { useConfirm } from "../ui/Confirm";
 import { Icon } from "../ui/Icon";
+import { Tip } from "../ui/Tip";
 import { useToast } from "../ui/Toast";
 import { JobPanel } from "./Storage";
 
-const PAGE = 200;
+const ROW_CHOICES = [25, 50, 100, 200, 500, 1000];
+const ROWS_KEY = "organise.rows";
+
+function loadRows(): number {
+  try {
+    const n = Number(window.localStorage.getItem(ROWS_KEY));
+    return ROW_CHOICES.includes(n) ? n : 50;
+  } catch {
+    return 50;
+  }
+}
 
 type Selection = { all?: boolean; batches?: string[]; ops?: string[] };
 
 export function OrganisePage() {
-  const [showArchived, setShowArchived] = useState(false);
   const [planId, setPlanId] = useState<string | null>(null);
+  const [picking, setPicking] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
   const [importWarnings, setImportWarnings] = useState<string[]>([]);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -46,8 +62,8 @@ export function OrganisePage() {
   const anyRev = useOrganiseRev("*");
 
   const { data } = useQuery({
-    queryKey: ["organise", showArchived],
-    queryFn: () => api<OrgOverview>(`/api/organise${showArchived ? "?archived=1" : ""}`),
+    queryKey: ["organise"],
+    queryFn: () => api<OrgOverview>("/api/organise"),
   });
   useEffect(() => {
     queryClient.invalidateQueries({ queryKey: ["organise"] });
@@ -87,8 +103,7 @@ export function OrganisePage() {
           hint={
             <>
               Add the pool under <span className="mono">organise.roots</span> in config.yaml
-              (name, path, and the <span className="mono">protect</span> /{" "}
-              <span className="mono">pin</span> lists) and restart the panel.
+              and restart the panel.
             </>
           }
         />
@@ -102,14 +117,18 @@ export function OrganisePage() {
   return (
     <div className="page">
       <TopbarActions>
-        <label className="row small muted" style={{ gap: 6, cursor: "pointer" }}>
-          <input
-            type="checkbox"
-            checked={showArchived}
-            onChange={(e) => setShowArchived(e.target.checked)}
-          />
-          Show archived
-        </label>
+        {plans.length > 0 && active && (
+          <button
+            className="btn btn-sm org-plan-btn"
+            onClick={() => setPicking(true)}
+            title="Choose a plan"
+          >
+            <Icon name="organise" size={12} />
+            <span className="truncate">{active.title}</span>
+            {plans.length > 1 && <span className="faint num">{plans.length}</span>}
+            <Icon name="chevronDown" size={12} />
+          </button>
+        )}
         <button className="btn btn-sm btn-primary" onClick={() => fileInput.current?.click()}>
           <Icon name="plus" size={12} />
           Import plan
@@ -126,10 +145,6 @@ export function OrganisePage() {
           }}
         />
       </TopbarActions>
-
-      {data.roots.map((r) => (
-        <RootStrip key={r.name} root={r} />
-      ))}
 
       {importError && (
         <div className="card">
@@ -163,113 +178,126 @@ export function OrganisePage() {
       )}
 
       {plans.length === 0 || !active ? (
-        <EmptyState
-          icon="organise"
-          title="No plans yet"
-          hint={
-            <>
-              A planning session with read-only access surveys the pool and writes a plan
-              file. Import it here to review it. Nothing moves until you run it.
-            </>
-          }
-        />
-      ) : (
         <>
-          {plans.length > 1 && (
-            <div className="choice-row wrap" role="tablist" aria-label="plans">
-              {plans.map((p) => (
-                <button
-                  key={p.id}
-                  role="tab"
-                  aria-selected={p.id === active.id}
-                  className={`choice ${p.id === active.id ? "selected" : ""}`}
-                  onClick={() => setPlanId(p.id)}
-                  title={p.id}
-                >
-                  {p.title}
-                  <span className="faint num" style={{ marginLeft: 6 }}>
-                    {p.counts.done ?? 0}/{p.ops}
-                  </span>
-                  {p.archived && <span className="faint"> · archived</span>}
-                </button>
-              ))}
+          {data.roots.map((r) => (
+            <div key={r.name} className="card">
+              <div className="card-h">
+                <span className="label">Root</span>
+                <RootChip root={r} />
+              </div>
+              {r.problem && (
+                <div className="card-b">
+                  <div className="danger-strip">{r.problem}</div>
+                </div>
+              )}
             </div>
-          )}
-          <PlanView key={active.id} planId={active.id} />
+          ))}
+          <EmptyState
+            icon="organise"
+            title="No plans yet"
+            hint="Import a plan file to review it. Nothing moves until you run it."
+          />
         </>
+      ) : (
+        <PlanView key={active.id} planId={active.id} />
       )}
 
-      <p className="page-note">
-        Every op is a rename that refuses to overwrite anything, done on the drive the
-        files are already on, so no data is copied. Before it moves, each op checks its
-        source is exactly what the plan saw, and refuses if anything changed. Duplicates
-        are only gathered after a byte-for-byte comparison with the copy that stays.
-        Nothing is ever deleted. Each step is journaled before it happens, finished ops
-        can be undone, and an interrupted op can be recovered.
-      </p>
+      {picking && active && (
+        <PlanPicker
+          plans={plans}
+          active={active.id}
+          onPick={(id) => {
+            setPlanId(id);
+            setPicking(false);
+          }}
+          onClose={() => setPicking(false)}
+        />
+      )}
     </div>
   );
 }
 
-function RootStrip({ root }: { root: OrgRoot }) {
+function PlanPicker({
+  plans,
+  active,
+  onPick,
+  onClose,
+}: {
+  plans: OrgPlanSummary[];
+  active: string;
+  onPick: (id: string) => void;
+  onClose: () => void;
+}) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
   return (
-    <div className="card">
-      <div className="card-b row wrap" style={{ gap: 18 }}>
-        <div className="stat">
-          <span className="label">Root</span>
-          <span className="v" style={{ fontSize: 15 }}>
-            {root.name} <span className="unit mono">{root.path}</span>
-          </span>
+    <div className="modal-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="modal wide" role="dialog" aria-label="Plans">
+        <div className="modal-h">
+          Plans
+          <span className="small faint num">{plans.length}</span>
+          <button className="btn btn-ghost btn-sm btn-icon right" onClick={onClose} title="Close">
+            <Icon name="x" size={13} />
+          </button>
         </div>
-        <div className="stat">
-          <span className="label">{root.merged ? "Drives" : "Folder"}</span>
-          <span className="v small mono" style={{ fontSize: 12, fontWeight: 500 }}>
-            {root.branches.map((b) => b.path.split("/").pop() + (b.mode !== "RW" ? ` (${b.mode})` : "")).join(" · ")}
-          </span>
-        </div>
-        <div className="stat">
-          <span className="label">Protected</span>
-          <span className="v small mono" style={{ fontSize: 12, fontWeight: 500 }}>
-            {root.protect.length ? root.protect.join(" · ") : "—"}
-          </span>
-        </div>
-        <div className="stat">
-          <span className="label">Duplicates go to</span>
-          <span className="v small mono" style={{ fontSize: 12, fontWeight: 500 }}>
-            {root.duplicates || "— (no gathering)"}
-          </span>
-        </div>
-        <div className="stat">
-          <span className="label">Never a keeper</span>
-          <span className="v small mono" style={{ fontSize: 12, fontWeight: 500 }}>
-            {root.transient?.length ? root.transient.join(" · ") : "—"}
-          </span>
-        </div>
-        <div className="stat">
-          <span className="label">Pinned</span>
-          <span className="v small mono" style={{ fontSize: 12, fontWeight: 500 }}>
-            {root.pin.length ? root.pin.join(" · ") : "—"}
-          </span>
-        </div>
-        <div className="stat right">
-          <span className="label">Status</span>
-          <span className="v" style={{ fontSize: 15 }}>
-            {root.problem ? (
-              <span className="badge crit" title={root.problem}>
-                runs blocked
+        <div className="modal-b org-picker">
+          {plans.map((p) => (
+            <button
+              key={p.id}
+              className={`org-pick ${p.id === active ? "selected" : ""}`}
+              onClick={() => onPick(p.id)}
+            >
+              <span className="org-pick-title truncate">{p.title}</span>
+              <span className="mono small faint truncate">{p.id}</span>
+              <span className="org-pick-bar">
+                <CountsBar counts={p.counts} total={p.ops} />
               </span>
-            ) : (
-              <span className="badge ok">ready</span>
-            )}
-          </span>
+              <span className="small num muted" style={{ whiteSpace: "nowrap" }}>
+                <span className="ok-text">{(p.counts.done ?? 0).toLocaleString()}</span> / {p.ops.toLocaleString()}
+                {(p.counts.attention ?? 0) > 0 && <span className="crit-text"> · {p.counts.attention} attention</span>}
+              </span>
+              <span className="small faint" style={{ whiteSpace: "nowrap" }}>
+                {p.running ? "running" : p.importedAt ? `imported ${fmtRelative(p.importedAt)}` : ""}
+              </span>
+            </button>
+          ))}
         </div>
       </div>
-      {root.problem && (
-        <div className="card-b" style={{ paddingTop: 0 }}>
-          <div className="danger-strip">{root.problem}</div>
-        </div>
-      )}
     </div>
+  );
+}
+
+/** The plan's root on one line, with its rules in a hover popup. */
+function RootChip({ root }: { root: OrgRoot }) {
+  const drives = root.branches.map((b) => b.path.split("/").pop() + (b.mode !== "RW" ? ` (${b.mode})` : ""));
+  const list = (xs?: string[]) => (xs && xs.length ? xs.join(" · ") : "—");
+  return (
+    <Tip
+      tip={
+        <dl>
+          <dt>Path</dt>
+          <dd className="mono">{root.path}</dd>
+          <dt>{root.merged ? "Drives" : "Folder"}</dt>
+          <dd className="mono">{drives.join(" · ")}</dd>
+          <dt>Protected</dt>
+          <dd className="mono">{list(root.protect)}</dd>
+          <dt>Pinned</dt>
+          <dd className="mono">{list(root.pin)}</dd>
+          <dt>Never a keeper</dt>
+          <dd className="mono">{list(root.transient)}</dd>
+          <dt>Duplicates go to</dt>
+          <dd className="mono">{root.duplicates || "— (no gathering)"}</dd>
+        </dl>
+      }
+    >
+      <span className="small muted has-tip" style={{ whiteSpace: "nowrap" }}>
+        <span className="mono">{root.name}</span>
+        {root.merged ? ` · ${drives.length} drive${drives.length === 1 ? "" : "s"}` : ""}
+      </span>
+    </Tip>
   );
 }
 
@@ -286,6 +314,7 @@ function PlanView({ planId }: { planId: string }) {
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
   const [offset, setOffset] = useState(0);
+  const [rows, setRows] = useState(loadRows);
   const [selOps, setSelOps] = useState<Set<string>>(new Set());
   const [selBatches, setSelBatches] = useState<Set<string>>(new Set());
   const [showJob, setShowJob] = useState(false);
@@ -305,13 +334,13 @@ function PlanView({ planId }: { planId: string }) {
     queryKey: ["organise-plan", planId],
     queryFn: () => api<OrgPlanDetail>(`/api/organise/plans/${encodeURIComponent(planId)}`),
   });
-  const opsKey = ["organise-ops", planId, batch, state, query, offset];
+  const opsKey = ["organise-ops", planId, batch, state, query, offset, rows];
   const { data: page, isLoading: opsLoading } = useQuery({
     queryKey: opsKey,
     queryFn: () =>
       api<OrgOpsPage>(
         `/api/organise/plans/${encodeURIComponent(planId)}/ops?batch=${encodeURIComponent(batch)}` +
-          `&state=${encodeURIComponent(state)}&q=${encodeURIComponent(query)}&offset=${offset}&limit=${PAGE}`,
+          `&state=${encodeURIComponent(state)}&q=${encodeURIComponent(query)}&offset=${offset}&limit=${rows}`,
       ),
     placeholderData: (prev) => prev,
   });
@@ -504,19 +533,6 @@ function PlanView({ planId }: { planId: string }) {
     }
   }
 
-  async function archive(archived: boolean) {
-    try {
-      await api(`/api/organise/plans/${encodeURIComponent(planId)}/archive`, {
-        method: "POST",
-        body: { archived },
-      });
-      queryClient.invalidateQueries({ queryKey: ["organise"] });
-      queryClient.invalidateQueries({ queryKey: ["organise-plan", planId] });
-    } catch (e) {
-      toast("error", e instanceof Error ? e.message : "failed");
-    }
-  }
-
   async function remove() {
     const ok = await confirm({
       title: `Delete plan ${planId}`,
@@ -538,86 +554,124 @@ function PlanView({ planId }: { planId: string }) {
 
   const selection: Selection = { ops: [...selOps], batches: [...selBatches] };
   const disabled = busy || running || !!blocked;
+  const root = plan.rootInfo;
+  const dupDir = plan.duplicatesDir || root?.duplicates;
 
   return (
     <>
       <div className="card">
         <div className="card-h wrap" style={{ gap: 10 }}>
-          <span className="label">{plan.title}</span>
+          <span className="org-plan-title truncate">{plan.title}</span>
           <span className="small faint mono">{plan.id}</span>
-          {plan.archived && <span className="badge neutral">archived</span>}
+          {blocked ? (
+            <Tip tip={blocked}>
+              <span className="badge crit">runs blocked</span>
+            </Tip>
+          ) : running ? (
+            <span className="badge accent">
+              <Spinner size={10} /> running
+            </span>
+          ) : (
+            <span className="badge ok">ready</span>
+          )}
           <div className="row right" style={{ gap: 6 }}>
-            <button
-              className="btn btn-sm"
-              disabled={busy || running || !!plan.problem}
-              onClick={() => void start("check", { all: true })}
-              title="Check every op against the drives now. Changes nothing."
-            >
-              <Icon name="check" size={12} />
-              Check all
-            </button>
-            <button className="btn btn-sm btn-primary" disabled={disabled || runnable === 0} onClick={() => void run({ all: true })}>
-              <Icon name="play" size={12} />
-              Run all
-            </button>
-            <button className="btn btn-sm" disabled={busy || running || !(c.done ?? 0)} onClick={() => void undo({ all: true })}>
-              <Icon name="restart" size={12} />
-              Undo all
-            </button>
-            <button className="btn btn-sm btn-ghost" onClick={() => void archive(!plan.archived)}>
-              {plan.archived ? "Unarchive" : "Archive"}
-            </button>
-            <button
-              className="btn btn-sm btn-ghost btn-icon crit-text"
-              title="Delete plan"
-              disabled={busy || running || (c.done ?? 0) > 0 || (c.attention ?? 0) > 0}
-              onClick={() => void remove()}
-            >
-              <Icon name="trash" size={12} />
-            </button>
+            <Tip tip="Checks every op against the drives now. Nothing moves.">
+              <button
+                className="btn btn-sm"
+                disabled={busy || running || !!plan.problem}
+                onClick={() => void start("check", { all: true })}
+              >
+                <Icon name="check" size={12} />
+                Check all
+              </button>
+            </Tip>
+            <Tip tip="Runs every op that isn't done, in plan order. Asks you to type the plan id first. Each op re-checks its source and stops the run if anything changed.">
+              <button className="btn btn-sm btn-primary" disabled={disabled || runnable === 0} onClick={() => void run({ all: true })}>
+                <Icon name="play" size={12} />
+                Run all
+              </button>
+            </Tip>
+            <Tip tip="Moves every done op back where it was, last first.">
+              <button className="btn btn-sm" disabled={busy || running || !(c.done ?? 0)} onClick={() => void undo({ all: true })}>
+                <Icon name="restart" size={12} />
+                Undo all
+              </button>
+            </Tip>
+            <Tip tip="Removes the plan from this list (its files are kept in the panel's data folder). Only while none of its ops are done.">
+              <button
+                className="btn btn-sm btn-ghost btn-icon crit-text"
+                aria-label="Delete plan"
+                disabled={busy || running || (c.done ?? 0) > 0 || (c.attention ?? 0) > 0}
+                onClick={() => void remove()}
+              >
+                <Icon name="trash" size={12} />
+              </button>
+            </Tip>
           </div>
         </div>
-        <div className="card-b" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          <div className="row wrap" style={{ gap: 22 }}>
+        <div className="card-b org-plan-body">
+          <div className="org-stats">
             <Stat label="Ops" value={plan.ops} unit={plan.bytes > 0 ? fmtBytes(plan.bytes) : undefined} />
             <Stat label="Done" value={c.done ?? 0} unit={plan.bytesDone > 0 ? fmtBytes(plan.bytesDone) : undefined} tone="ok" />
             <Stat label="Pending" value={(c.pending ?? 0) + (c.undone ?? 0)} unit={c.undone ? `${c.undone} undone` : undefined} />
-            <Stat label="Refused / failed" value={c.failed ?? 0} tone={c.failed ? "warn" : undefined} />
-            <Stat label="Needs attention" value={c.attention ?? 0} tone={c.attention ? "crit" : undefined} />
-            <div className="stat right" style={{ alignItems: "flex-end" }}>
-              <span className="label">Made</span>
-              <span className="small muted">
-                {plan.createdBy || "unknown"}
-                {plan.createdAt ? ` · ${plan.createdAt.slice(0, 10)}` : ""}
-              </span>
-              {plan.importedAt ? (
-                <span className="small faint" title={fmtDateTime(plan.importedAt)}>
-                  imported {fmtRelative(plan.importedAt)}
+            <Stat label="Refused" value={c.failed ?? 0} tone={c.failed ? "warn" : undefined} />
+            <Stat label="Attention" value={c.attention ?? 0} tone={c.attention ? "crit" : undefined} />
+            <div className="org-meta">
+              {root && <RootChip root={root} />}
+              <Tip
+                tip={
+                  <dl>
+                    <dt>Made by</dt>
+                    <dd>{plan.createdBy || "unknown"}</dd>
+                    <dt>Made</dt>
+                    <dd>{plan.createdAt || "—"}</dd>
+                    <dt>Imported</dt>
+                    <dd>
+                      {plan.importedAt ? fmtDateTime(plan.importedAt) : "—"}
+                      {plan.importedBy ? ` from ${plan.importedBy}` : ""}
+                    </dd>
+                  </dl>
+                }
+              >
+                <span className="small faint has-tip" style={{ whiteSpace: "nowrap" }}>
+                  {plan.createdAt ? plan.createdAt.slice(0, 10) : "made —"}
+                  {plan.importedAt ? ` · imported ${fmtRelative(plan.importedAt)}` : ""}
                 </span>
-              ) : null}
+              </Tip>
             </div>
           </div>
           <CountsBar counts={c} total={plan.ops} />
-          {plan.notes && <div className="small muted">{plan.notes}</div>}
-          {plan.duplicatesDir && (
-            <div className="small muted">
-              Duplicates are gathered into <span className="mono">{plan.duplicatesDir}</span>, never
-              deleted. Empty it yourself once you're sure.
-            </div>
+          {(plan.notes || dupDir) && (
+            <details className="org-about">
+              <summary>
+                <Icon name="chevronRight" size={12} className="org-caret" />
+                About this plan
+              </summary>
+              <div className="small muted org-about-b">
+                {plan.notes && <p>{plan.notes}</p>}
+                {dupDir && (
+                  <p>
+                    Duplicates are gathered into <span className="mono">{dupDir}</span>, never
+                    deleted. Empty it yourself once you're sure.
+                  </p>
+                )}
+              </div>
+            </details>
           )}
-          {blocked && <div className="danger-strip">Runs are blocked: {blocked}</div>}
           {plan.warnings.length > 0 && (
-            <details className="small">
-              <summary className="warn-text" style={{ cursor: "pointer" }}>
+            <details className="org-about">
+              <summary className="warn-text">
+                <Icon name="chevronRight" size={12} className="org-caret" />
                 {plan.warnings.length} warning{plan.warnings.length > 1 ? "s" : ""} from the import
               </summary>
-              <ul className="org-list">
+              <ul className="org-list small">
                 {plan.warnings.map((w, i) => (
                   <li key={i}>{w}</li>
                 ))}
               </ul>
             </details>
           )}
+          {blocked && <div className="danger-strip">Runs are blocked: {blocked}</div>}
           {planJob && (
             <JobPanel
               job={planJob}
@@ -655,8 +709,9 @@ function PlanView({ planId }: { planId: string }) {
       />
 
       <div className="card">
-        <div className="card-h wrap" style={{ gap: 10 }}>
-          <div className="choice-row wrap">
+        <div className="card-h wrap" style={{ gap: 8 }}>
+          <span className="label">Ops</span>
+          <div className="seg" role="tablist" aria-label="filter by state">
             {[
               ["", "all", plan.ops],
               ["pending", "pending", c.pending],
@@ -668,20 +723,22 @@ function PlanView({ planId }: { planId: string }) {
             ].map(([key, label, n]) => (
               <button
                 key={String(key)}
-                className={`choice ${state === key ? "selected" : ""}`}
+                role="tab"
+                aria-selected={state === key}
+                className={state === key ? "selected" : ""}
                 onClick={() => {
                   setState(String(key));
                   setOffset(0);
                 }}
               >
                 {label}
-                {n !== undefined && <span className="faint num" style={{ marginLeft: 5 }}>{n ?? 0}</span>}
+                {n !== undefined && <span className="faint num">{Number(n ?? 0).toLocaleString()}</span>}
               </button>
             ))}
           </div>
           <input
-            className="input"
-            style={{ maxWidth: 260 }}
+            className="input input-sm"
+            style={{ width: 230 }}
             placeholder="Filter by path, id or note…"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
@@ -695,15 +752,39 @@ function PlanView({ planId }: { planId: string }) {
           )}
           <div className="row right small muted" style={{ gap: 6 }}>
             {opsLoading && <Spinner size={12} />}
+            <label className="row" style={{ gap: 5 }}>
+              Rows
+              <select
+                className="select select-sm"
+                value={rows}
+                onChange={(e) => {
+                  const n = Number(e.target.value);
+                  setRows(n);
+                  setOffset(0);
+                  try {
+                    window.localStorage.setItem(ROWS_KEY, String(n));
+                  } catch {
+                    /* per-browser convenience only */
+                  }
+                }}
+              >
+                {ROW_CHOICES.map((n) => (
+                  <option key={n} value={n}>
+                    {n}
+                  </option>
+                ))}
+              </select>
+            </label>
             {page && page.total > 0 && (
               <>
-                <span className="num">
-                  {offset + 1}–{Math.min(offset + PAGE, page.total)} of {page.total}
+                <span className="num" style={{ whiteSpace: "nowrap" }}>
+                  {(offset + 1).toLocaleString()}–{Math.min(offset + rows, page.total).toLocaleString()} of{" "}
+                  {page.total.toLocaleString()}
                 </span>
-                <button className="btn btn-sm btn-ghost btn-icon" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE))} title="Previous page">
+                <button className="btn btn-sm btn-ghost btn-icon" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - rows))} title="Previous page">
                   <Icon name="chevronRight" size={12} className="flip" />
                 </button>
-                <button className="btn btn-sm btn-ghost btn-icon" disabled={offset + PAGE >= page.total} onClick={() => setOffset(offset + PAGE)} title="Next page">
+                <button className="btn btn-sm btn-ghost btn-icon" disabled={offset + rows >= page.total} onClick={() => setOffset(offset + rows)} title="Next page">
                   <Icon name="chevronRight" size={12} />
                 </button>
               </>
@@ -712,7 +793,7 @@ function PlanView({ planId }: { planId: string }) {
         </div>
         <div className="card-b flush">
           <div className="table-scroll">
-            <table className="table org-ops">
+            <table className="table org-table org-ops">
               <thead>
                 <tr>
                   <th style={{ width: 28 }}>
@@ -730,13 +811,11 @@ function PlanView({ planId }: { planId: string }) {
                       }}
                     />
                   </th>
-                  <th style={{ width: 96 }}>State</th>
-                  <th>Move</th>
+                  <th style={{ width: 104 }}>State</th>
+                  <th className="grow">Move</th>
                   <th className="r">Size</th>
                   <th>Detail</th>
-                  <th className="r" style={{ width: 120 }}>
-                    Actions
-                  </th>
+                  <th className="r">Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -744,6 +823,7 @@ function PlanView({ planId }: { planId: string }) {
                   <OpRow
                     key={op.id}
                     op={op}
+                    dupDir={dupDir}
                     selected={selOps.has(op.id)}
                     disabled={disabled}
                     busy={busy || running}
@@ -811,9 +891,6 @@ function PlanView({ planId }: { planId: string }) {
             <Icon name={showJournal ? "chevronDown" : "chevronRight"} size={13} />
             <span className="label">Journal</span>
           </button>
-          <span className="small faint right">
-            every step, written to disk before it happens
-          </span>
         </div>
         {showJournal && <Journal planId={planId} />}
       </div>
@@ -835,7 +912,7 @@ function Stat({
   return (
     <div className="stat">
       <span className="label">{label}</span>
-      <span className={`v ${tone && value > 0 ? `${tone}-text` : ""}`} style={{ fontSize: 17 }}>
+      <span className={`v ${tone && value > 0 ? `${tone}-text` : ""}`} style={{ fontSize: 16 }}>
         {value.toLocaleString()}
         {unit && <span className="unit">{unit}</span>}
       </span>
@@ -890,26 +967,26 @@ function BatchesCard({
     <div className="card">
       <div className="card-h">
         <span className="label">Batches</span>
-        <span className="small faint right">click a batch to list its ops</span>
+        <span className="small faint num">{plan.batches.length}</span>
       </div>
       <div className="card-b flush">
         <div className="table-scroll">
-          <table className="table">
+          <table className="table org-table org-batches">
             <thead>
               <tr>
                 <th style={{ width: 28 }} />
-                <th>Batch</th>
+                <th className="grow">Batch</th>
                 <th className="r">Ops</th>
-                <th style={{ width: 180 }}>Progress</th>
+                <th style={{ width: 160 }}>Progress</th>
                 <th className="r">Size</th>
-                <th className="r" style={{ width: 170 }}>
-                  Actions
-                </th>
+                <th className="r">Actions</th>
               </tr>
             </thead>
             <tbody>
               {plan.batches.map((b) => {
                 const runnable = (b.counts.pending ?? 0) + (b.counts.failed ?? 0) + (b.counts.undone ?? 0);
+                const gathers = b.kinds.gather ?? 0;
+                const removes = b.kinds.rmdir ?? 0;
                 return (
                   <tr key={b.id} className={active === b.id ? "org-active" : undefined}>
                     <td>
@@ -920,19 +997,37 @@ function BatchesCard({
                         onChange={() => onToggle(b.id)}
                       />
                     </td>
-                    <td style={{ cursor: "pointer" }} onClick={() => onFilter(b.id)}>
-                      <div style={{ fontWeight: 550 }}>{b.title}</div>
-                      <div className="small faint">
-                        <span className="mono">{b.id}</span>
-                        {b.kinds.gather ? ` · ${b.kinds.gather} duplicate${b.kinds.gather > 1 ? "s" : ""}` : ""}
-                        {b.notes ? ` · ${b.notes}` : ""}
-                      </div>
+                    <td className="grow" style={{ cursor: "pointer" }} onClick={() => onFilter(b.id)}>
+                      <Tip
+                        block
+                        tip={
+                          <>
+                            <p className="mono">{b.id}</p>
+                            {(gathers > 0 || removes > 0) && (
+                              <p>
+                                {[
+                                  gathers ? `${gathers.toLocaleString()} duplicate${gathers > 1 ? "s" : ""}` : "",
+                                  removes ? `${removes.toLocaleString()} empty folder${removes > 1 ? "s" : ""}` : "",
+                                ]
+                                  .filter(Boolean)
+                                  .join(" · ")}
+                              </p>
+                            )}
+                            {b.notes && <p>{b.notes}</p>}
+                            <p className="k">{active === b.id ? "Click to show every batch's ops." : "Click to list just this batch's ops."}</p>
+                          </>
+                        }
+                      >
+                        <span className="truncate" style={{ fontWeight: 550 }}>
+                          {b.title}
+                        </span>
+                      </Tip>
                     </td>
                     <td className="r num">
-                      <span className="ok-text">{b.counts.done ?? 0}</span>
-                      <span className="faint"> / {b.ops}</span>
-                      {b.counts.failed ? <div className="small warn-text">{b.counts.failed} refused</div> : null}
-                      {b.counts.attention ? <div className="small crit-text">{b.counts.attention} attention</div> : null}
+                      <span className="ok-text">{(b.counts.done ?? 0).toLocaleString()}</span>
+                      <span className="faint"> / {b.ops.toLocaleString()}</span>
+                      {b.counts.failed ? <span className="warn-text"> · {b.counts.failed} refused</span> : null}
+                      {b.counts.attention ? <span className="crit-text"> · {b.counts.attention} attention</span> : null}
                     </td>
                     <td>
                       <CountsBar counts={b.counts} total={b.ops} />
@@ -940,15 +1035,21 @@ function BatchesCard({
                     <td className="r num small muted">{b.bytes > 0 ? fmtBytes(b.bytes) : "—"}</td>
                     <td className="r">
                       <div className="row" style={{ justifyContent: "flex-end", gap: 4 }}>
-                        <button className="btn btn-sm btn-ghost" disabled={busy} onClick={() => onCheck(b)} title="Check this batch (changes nothing)">
-                          Check
-                        </button>
-                        <button className="btn btn-sm" disabled={disabled || runnable === 0} onClick={() => onRun(b)}>
-                          Run
-                        </button>
-                        <button className="btn btn-sm btn-ghost" disabled={busy || !(b.counts.done ?? 0)} onClick={() => onUndo(b)}>
-                          Undo
-                        </button>
+                        <Tip tip="Checks this batch's ops against the drives now. Nothing moves.">
+                          <button className="btn btn-sm btn-ghost" disabled={busy} onClick={() => onCheck(b)}>
+                            Check
+                          </button>
+                        </Tip>
+                        <Tip tip="Runs this batch's ops that aren't done, in order. Each re-checks its source first and every move can be undone.">
+                          <button className="btn btn-sm" disabled={disabled || runnable === 0} onClick={() => onRun(b)}>
+                            Run
+                          </button>
+                        </Tip>
+                        <Tip tip="Moves this batch's done ops back, last first.">
+                          <button className="btn btn-sm btn-ghost" disabled={busy || !(b.counts.done ?? 0)} onClick={() => onUndo(b)}>
+                            Undo
+                          </button>
+                        </Tip>
                       </div>
                     </td>
                   </tr>
@@ -1036,8 +1137,89 @@ function PathPair({ from, to }: { from: string; to: string }) {
   );
 }
 
+/** What each op action does, for its hover popup. */
+function actionTip(op: OrgOp, verb: "run" | "undo" | "recover" | "resolve", dupDir?: string): string {
+  switch (verb) {
+    case "run":
+      if (op.kind === "gather") {
+        return `Moves this duplicate into ${dupDir || "the duplicates folder"} after comparing it byte for byte with the copy that stays. Only moves if they're identical.`;
+      }
+      if (op.kind === "rmdir") {
+        return "Removes this folder if it's still empty on every drive. The system refuses to remove a folder with anything in it. Undo recreates it.";
+      }
+      return "Renames it to the new place, on the drive it's already on. Re-checks the source first and refuses if anything changed. Nothing is overwritten.";
+    case "undo":
+      return op.kind === "rmdir"
+        ? "Recreates the folder with its permissions and owner."
+        : "Moves it back, if it's unchanged and its old place is still free.";
+    case "recover":
+      return "An earlier run stopped part-way. Looks at the drives to see which steps happened and reverses exactly those.";
+    case "resolve":
+      return "Only after checking the drives by hand: marks the op not done so it can run again. Nothing on the drives moves.";
+  }
+}
+
+function kindLabel(op: OrgOp): string {
+  return op.kind === "gather" ? "duplicate" : op.kind === "rmdir" ? "empty folder" : op.type === "dir" ? "folder" : "file";
+}
+
+/** Everything about an op that doesn't fit on its two lines. */
+function OpDetails({ op, dupDir }: { op: OrgOp; dupDir?: string }) {
+  return (
+    <dl>
+      <dt>Op</dt>
+      <dd className="mono">{op.id}</dd>
+      <dt>Kind</dt>
+      <dd>{kindLabel(op)}</dd>
+      <dt>{op.kind === "rmdir" ? "Folder" : "From"}</dt>
+      <dd className="mono">{op.from}</dd>
+      {op.kind !== "rmdir" && (
+        <>
+          <dt>To</dt>
+          <dd className="mono">{op.to}</dd>
+        </>
+      )}
+      {op.keeper && (
+        <>
+          <dt>Keeps</dt>
+          <dd>
+            <span className="mono">{op.keeper}</span>
+            <div className="k">
+              compared byte for byte
+              {op.with?.length ? (op.sidecar === "move" ? "; sidecar moves even if it differs" : "; sidecar must match too") : ""}
+            </div>
+          </dd>
+        </>
+      )}
+      {op.with?.length ? (
+        <>
+          <dt>Sidecars</dt>
+          <dd className="mono">
+            {op.with.map((w) => (
+              <div key={w.from}>{w.from.split("/").pop()}</div>
+            ))}
+          </dd>
+        </>
+      ) : null}
+      {op.kind === "gather" && dupDir && !op.keeper && (
+        <>
+          <dt>Into</dt>
+          <dd className="mono">{dupDir}</dd>
+        </>
+      )}
+      {op.note && (
+        <>
+          <dt>Note</dt>
+          <dd>{op.note}</dd>
+        </>
+      )}
+    </dl>
+  );
+}
+
 function OpRow({
   op,
+  dupDir,
   selected,
   disabled,
   busy,
@@ -1048,6 +1230,7 @@ function OpRow({
   onResolve,
 }: {
   op: OrgOp;
+  dupDir?: string;
   selected: boolean;
   disabled: boolean;
   busy: boolean;
@@ -1059,24 +1242,24 @@ function OpRow({
 }) {
   const runnable = op.state === "pending" || op.state === "failed" || op.state === "undone";
   let detail: ReactNode = null;
+  let detailTip = "";
   if (op.msg && op.state !== "pending") {
+    detailTip = op.msg;
     detail = (
-      <span className={op.state === "failed" ? "warn-text" : op.state === "attention" ? "crit-text" : "muted"} title={op.msg}>
+      <span className={op.state === "failed" ? "warn-text" : op.state === "attention" ? "crit-text" : "muted"}>
         {op.msg}
       </span>
     );
   } else if (op.check) {
-    detail = op.check.ok ? (
-      <span className="ok-text" title={`checked ${fmtTime(op.check.ts)}`}>
-        ready · {op.check.steps} step{op.check.steps === 1 ? "" : "s"} on {op.check.drives} drive
-        {op.check.drives === 1 ? "" : "s"}
-      </span>
-    ) : (
-      <span className="warn-text" title={op.check.msg}>
-        blocked: {op.check.msg}
-      </span>
-    );
+    if (op.check.ok) {
+      detailTip = `Checked ${fmtTime(op.check.ts)}: ${op.check.steps} step${op.check.steps === 1 ? "" : "s"} on ${op.check.drives} drive${op.check.drives === 1 ? "" : "s"}.`;
+      detail = <span className="ok-text">ready</span>;
+    } else {
+      detailTip = `Checked ${fmtTime(op.check.ts)}: ${op.check.msg ?? "blocked"}`;
+      detail = <span className="warn-text">blocked: {op.check.msg}</span>;
+    }
   }
+  const [common, a, b] = op.kind === "rmdir" ? ["", op.from, ""] : splitCommon(op.from, op.to);
   return (
     <tr className={selected ? "org-active" : undefined}>
       <td>
@@ -1084,46 +1267,69 @@ function OpRow({
       </td>
       <td>
         <StateBadge state={op.state} />
-        <div className="small faint" style={{ marginTop: 3 }}>
-          {op.kind === "gather" ? "duplicate" : op.kind === "rmdir" ? "empty folder" : op.type === "dir" ? "folder" : "file"}
-        </div>
+        <div className="small faint org-line">{kindLabel(op)}</div>
       </td>
-      <td>
-        {op.kind === "rmdir" ? <RemovePath path={op.from} /> : <PathPair from={op.from} to={op.to} />}
-        <div className="small faint" style={{ marginTop: 2 }}>
-          <span className="mono">{op.id}</span>
-          {op.with?.length ? ` · +${op.with.length} sidecar${op.with.length > 1 ? "s" : ""}` : ""}
-          {op.keeper && (
-            <>
-              {" "}· keeps <span className="mono">{op.keeper}</span> (byte check
-              {op.with?.length ? (op.sidecar === "move" ? ", sidecar moved even if it differs" : ", sidecar must match") : ""})
-            </>
-          )}
-          {op.note ? ` · ${op.note}` : ""}
-        </div>
+      <td className="grow">
+        <Tip block tip={<OpDetails op={op} dupDir={dupDir} />}>
+          <div className="org-move mono">
+            <div className="trunc-start">
+              <bdi>
+                {common && <span className="faint">{common}/</span>}
+                {a}
+              </bdi>
+            </div>
+            <div className="trunc-start">
+              <bdi>
+                {op.kind === "rmdir" ? (
+                  <span className="faint">remove if empty</span>
+                ) : (
+                  <>
+                    <span className="faint">→ </span>
+                    <span className="org-to">{b}</span>
+                  </>
+                )}
+                {op.with?.length ? <span className="faint"> +{op.with.length} sidecar{op.with.length > 1 ? "s" : ""}</span> : null}
+              </bdi>
+            </div>
+          </div>
+        </Tip>
       </td>
       <td className="r num small muted">{op.bytes >= 0 ? fmtBytes(op.bytes) : "—"}</td>
-      <td className="small org-detail">{detail}</td>
+      <td className="small org-detail">
+        {detail && (
+          <Tip block tip={detailTip}>
+            <span className="truncate">{detail}</span>
+          </Tip>
+        )}
+      </td>
       <td className="r">
         <div className="row" style={{ justifyContent: "flex-end", gap: 4 }}>
           {runnable && (
-            <button className="btn btn-sm" disabled={disabled} onClick={onRun}>
-              {opVerb(op)}
-            </button>
+            <Tip tip={actionTip(op, "run", dupDir)}>
+              <button className="btn btn-sm" disabled={disabled} onClick={onRun}>
+                {opVerb(op)}
+              </button>
+            </Tip>
           )}
           {op.canUndo && (
-            <button className="btn btn-sm btn-ghost" disabled={busy} onClick={onUndo}>
-              Undo
-            </button>
+            <Tip tip={actionTip(op, "undo")}>
+              <button className="btn btn-sm btn-ghost" disabled={busy} onClick={onUndo}>
+                Undo
+              </button>
+            </Tip>
           )}
           {op.state === "attention" && (
             <>
-              <button className="btn btn-sm btn-primary" disabled={busy} onClick={onRecover}>
-                Recover
-              </button>
-              <button className="btn btn-sm btn-ghost" disabled={busy} onClick={onResolve} title="Mark resolved after checking by hand">
-                Resolved…
-              </button>
+              <Tip tip={actionTip(op, "recover")}>
+                <button className="btn btn-sm btn-primary" disabled={busy} onClick={onRecover}>
+                  Recover
+                </button>
+              </Tip>
+              <Tip tip={actionTip(op, "resolve")}>
+                <button className="btn btn-sm btn-ghost" disabled={busy} onClick={onResolve}>
+                  Resolved…
+                </button>
+              </Tip>
             </>
           )}
         </div>
@@ -1209,10 +1415,11 @@ function Journal({ planId }: { planId: string }) {
           </tbody>
         </table>
       </div>
-      <div className="small faint" style={{ padding: "6px 12px" }}>
-        Showing the latest {rows.length} of {data.total} records. The full journal is kept
-        with the plan in the panel's data folder.
-      </div>
+      {data.total > rows.length && (
+        <div className="small faint" style={{ padding: "6px 12px" }}>
+          Latest {rows.length.toLocaleString()} of {data.total.toLocaleString()} records
+        </div>
+      )}
     </div>
   );
 }

@@ -18,6 +18,7 @@ import { useJobs } from "../state/live";
 import { EmptyState, Spinner } from "../ui/bits";
 import { useConfirm } from "../ui/Confirm";
 import { Icon } from "../ui/Icon";
+import { Tip } from "../ui/Tip";
 import { useToast } from "../ui/Toast";
 import { JobPanel } from "./Storage";
 
@@ -58,29 +59,20 @@ export function FilesPage() {
 
   return (
     <div className="page">
-      <div className="row wrap">
-        <div className="choice-row" role="tablist" aria-label="file roots">
-          {roots.map((r) => (
-            <button
-              key={r.name}
-              role="tab"
-              aria-selected={r.name === active.name}
-              className={`choice ${r.name === active.name ? "selected" : ""}`}
-              onClick={() => setRootName(r.name)}
-            >
-              {r.name}
-            </button>
-          ))}
-        </div>
-        {active.readOnly && <span className="badge neutral">read-only</span>}
-        <span className="small faint mono right">{active.path}</span>
-      </div>
-      <Browser key={active.name} root={active} />
+      <Browser key={active.name} root={active} roots={roots} onRoot={setRootName} />
     </div>
   );
 }
 
-function Browser({ root }: { root: FilesRoot }) {
+function Browser({
+  root,
+  roots,
+  onRoot,
+}: {
+  root: FilesRoot;
+  roots: FilesRoot[];
+  onRoot: (name: string) => void;
+}) {
   const [path, setPath] = useState("");
   const [renaming, setRenaming] = useState<FileEntry | null>(null);
   const [renameTo, setRenameTo] = useState("");
@@ -223,40 +215,61 @@ function Browser({ root }: { root: FilesRoot }) {
       }}
       onDrop={onDrop}
     >
-      <div className="card-b" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-        <div className="row wrap">
-          <div className="row" style={{ gap: 4 }}>
-            <button className="btn btn-ghost btn-sm mono" onClick={() => setPath("")}>
-              {root.name}
-            </button>
-            {crumbs.map((c, i) => (
-              <span key={i} className="row" style={{ gap: 4 }}>
-                <span className="faint">/</span>
+      <div className="card-h wrap" style={{ gap: 6 }}>
+        {roots.length > 1 && (
+          <div className="choice-row" role="tablist" aria-label="file roots">
+            {roots.map((r) => (
+              <Tip key={r.name} tip={<span className="mono">{r.path}</span>}>
                 <button
-                  className="btn btn-ghost btn-sm mono"
-                  onClick={() => setPath(crumbs.slice(0, i + 1).join("/"))}
+                  role="tab"
+                  aria-selected={r.name === root.name}
+                  className={`choice ${r.name === root.name ? "selected" : ""}`}
+                  onClick={() => onRoot(r.name)}
                 >
-                  {c}
+                  {r.name}
                 </button>
-              </span>
+              </Tip>
             ))}
           </div>
-          <div className="row right">
-            {busy && <Spinner size={13} />}
-            <a
-              className="btn btn-sm"
-              href={downloadURL(path)}
-              title="Download this folder as .zip"
+        )}
+        <div className="row files-crumbs" style={{ gap: 2 }}>
+          <Tip tip={<span className="mono">{root.path}</span>}>
+            <button
+              className={`btn btn-ghost btn-sm mono${roots.length > 1 ? " btn-icon" : ""}`}
+              onClick={() => setPath("")}
+              aria-label={`${root.name} root`}
             >
+              {roots.length > 1 ? <Icon name="folder" size={13} /> : root.name}
+            </button>
+          </Tip>
+          {crumbs.map((c, i) => (
+            <span key={i} className="row" style={{ gap: 2 }}>
+              <span className="faint">/</span>
+              <button
+                className="btn btn-ghost btn-sm mono"
+                onClick={() => setPath(crumbs.slice(0, i + 1).join("/"))}
+              >
+                {c}
+              </button>
+            </span>
+          ))}
+        </div>
+        {root.readOnly && <span className="badge neutral">read-only</span>}
+        <div className="row right" style={{ gap: 6 }}>
+          {busy && <Spinner size={13} />}
+          <Tip tip="Downloads this folder as a .zip, streamed as it's read">
+            <a className="btn btn-sm" href={downloadURL(path)} download>
               <Icon name="archive" size={12} />
               Download folder
             </a>
-            {writable && (
-              <>
-                <button className="btn btn-sm" onClick={mkdir} disabled={busy}>
-                  <Icon name="plus" size={12} />
-                  Folder
-                </button>
+          </Tip>
+          {writable && (
+            <>
+              <button className="btn btn-sm" onClick={mkdir} disabled={busy}>
+                <Icon name="plus" size={12} />
+                Folder
+              </button>
+              <Tip tip="Upload files into this folder. You can also drop files onto the list.">
                 <button
                   className="btn btn-sm btn-primary"
                   onClick={() => fileInput.current?.click()}
@@ -265,21 +278,22 @@ function Browser({ root }: { root: FilesRoot }) {
                   <Icon name="download" size={12} />
                   Upload
                 </button>
-                <input
-                  ref={fileInput}
-                  type="file"
-                  multiple
-                  hidden
-                  onChange={(e) => {
-                    void upload(Array.from(e.target.files ?? []));
-                    e.target.value = "";
-                  }}
-                />
-              </>
-            )}
-          </div>
+              </Tip>
+              <input
+                ref={fileInput}
+                type="file"
+                multiple
+                hidden
+                onChange={(e) => {
+                  void upload(Array.from(e.target.files ?? []));
+                  e.target.value = "";
+                }}
+              />
+            </>
+          )}
         </div>
-
+      </div>
+      <div className="card-b" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
         {unzipJob && (
           <JobPanel
             job={unzipJob}
@@ -356,12 +370,6 @@ function Browser({ root }: { root: FilesRoot }) {
             </table>
           )}
         </div>
-        <div className="small faint">
-          Folder downloads stream as uncompressed zip — full disk speed on the LAN.
-          {writable &&
-            " Drag & drop uploads into the current folder. Renaming accepts a full path to move between folders."}{" "}
-          All operations stay inside the configured root.
-        </div>
       </div>
 
       {renaming && (
@@ -373,7 +381,7 @@ function Browser({ root }: { root: FilesRoot }) {
             <div className="modal-h">Rename / move {renaming.name}</div>
             <div className="modal-b">
               <div className="field">
-                <span className="label">New path (relative to {root.name})</span>
+                <span className="label">New name or path (relative to {root.name})</span>
                 <input
                   className="input mono"
                   value={renameTo}

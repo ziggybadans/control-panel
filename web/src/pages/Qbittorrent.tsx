@@ -19,6 +19,7 @@ import { TopbarActions } from "../shell/Layout";
 import { Card, EmptyState, Spinner } from "../ui/bits";
 import { useConfirm } from "../ui/Confirm";
 import { Icon } from "../ui/Icon";
+import { Tip } from "../ui/Tip";
 import { useToast } from "../ui/Toast";
 
 type Filter = "all" | "downloading" | "seeding" | "stopped";
@@ -151,12 +152,11 @@ export function QbittorrentPage() {
 
       {!data.reachable ? (
         <Card title="qBittorrent">
-          <div className="crit-text small">Unreachable: {data.error}</div>
-          <div className="small faint" style={{ marginTop: 6 }}>
-            The panel reaches the WebUI at{" "}
-            <span className="mono">{data.url}</span>. When qBittorrent runs behind a
-            VPN container, it is unreachable while that container is down.
-          </div>
+          <Tip tip="If qBittorrent runs behind a VPN container, it's unreachable while that container is down.">
+            <span className="crit-text small has-tip">
+              Unreachable at <span className="mono">{data.url}</span>: {data.error}
+            </span>
+          </Tip>
         </Card>
       ) : (
         <>
@@ -242,13 +242,18 @@ export function QbittorrentPage() {
               </div>
               <input
                 className="input"
-                style={{ maxWidth: 260 }}
+                style={{ flex: "0 1 300px", minWidth: 240 }}
                 placeholder="Filter by name or category…"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 spellCheck={false}
               />
               <div className="row right">
+                {!canAct && (
+                  <Tip tip={<>Actions are off: <span className="mono">qbittorrent.allow_actions: false</span> in config.yaml.</>}>
+                    <span className="badge neutral has-tip">view only</span>
+                  </Tip>
+                )}
                 {canAct && (
                   <>
                     <button
@@ -315,8 +320,24 @@ export function QbittorrentPage() {
                       <th className="r">Up</th>
                       <th className="r">Peers</th>
                       <th className="r">ETA</th>
-                      <th title="Whether it can be watched before the download finishes">
-                        Watchable
+                      <th>
+                        <Tip
+                          tip={
+                            <>
+                              <p>
+                                Whether it can be watched before the download finishes: the rest of
+                                the download at the current rate, against how long the media plays
+                                (with a 10% cushion). "stream now" means playback won't catch up.
+                              </p>
+                              <p>
+                                Needs a Radarr/Sonarr queue match for the runtime, and sequential
+                                download. Plex only sees the file once the import completes.
+                              </p>
+                            </>
+                          }
+                        >
+                          <span className="has-tip">Watchable</span>
+                        </Tip>
                       </th>
                       <th className="r" style={{ width: 96 }}></th>
                     </tr>
@@ -340,24 +361,6 @@ export function QbittorrentPage() {
             </div>
           </div>
 
-          <p className="page-note">
-            <b>Watchable</b> compares how long the rest of the download takes at
-            the current rate against how long the media plays for (with a 10%
-            cushion), so "stream now" means playback will not catch up to the
-            download. It needs a Radarr/Sonarr queue match for the runtime, and
-            assumes sequential download — without it, pieces arrive out of order
-            and a partial file cannot be played at all. Note that Plex only sees
-            the file once the *arr import completes.
-            {!canAct && (
-              <>
-                {" "}
-                Actions are disabled (<span className="mono">
-                  qbittorrent.allow_actions: false
-                </span>
-                ).
-              </>
-            )}
-          </p>
         </>
       )}
     </div>

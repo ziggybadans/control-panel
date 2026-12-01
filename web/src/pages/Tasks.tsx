@@ -211,7 +211,7 @@ export function TasksPage() {
             <EmptyState
               icon="clock"
               title="No scheduled tasks"
-              hint="Automate Minecraft backups, service restarts, snapraid runs, or console commands on a schedule. Tasks only run panel actions — never arbitrary commands."
+              hint="Automate Minecraft backups, service restarts, snapraid runs or console commands."
             />
           ) : (
             <ScheduleTable schedules={schedules} onEdit={(s) => setEditing(s)} />
@@ -219,12 +219,6 @@ export function TasksPage() {
         </div>
       </div>
 
-      <p className="page-note">
-        Failed runs retry twice at 5-minute intervals before waiting for the
-        next occurrence. Every execution is recorded in the{" "}
-        <a href="#/activity">audit log</a>. Minecraft-specific tasks also appear
-        on each server's Tasks tab.
-      </p>
 
       {editing && (
         <TaskEditor
@@ -497,11 +491,6 @@ export function TaskEditor({
             </label>
           </div>
 
-          <div className="small faint">
-            Scheduled actions run unattended without per-action confirmation —
-            they are limited to the panel's own allowlisted operations and every
-            run is audited.
-          </div>
         </div>
         <div className="modal-f">
           <button className="btn" onClick={() => onClose(false)}>

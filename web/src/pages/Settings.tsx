@@ -58,7 +58,6 @@ export function SettingsPage() {
                   />
                 ))}
               </div>
-              <span className="hint">Charts keep their fixed, accessibility-validated palette.</span>
             </div>
             <div className="field">
               <span className="label">Density</span>
@@ -88,9 +87,6 @@ export function SettingsPage() {
               >
                 Reset
               </button>
-            </div>
-            <div className="small faint">
-              Preferences are stored on the server, so they follow you to any browser.
             </div>
           </div>
         </Card>
@@ -250,11 +246,6 @@ function UpdatesCard() {
             </button>
           )}
         </div>
-        <div className="small faint">
-          Updates install only from the pinned repo, are sha256-verified against
-          the release manifest, and keep the previous binary as{" "}
-          <span className="mono">control-panel.old</span> for rollback.
-        </div>
       </div>
     </Card>
   );
@@ -305,7 +296,6 @@ function PowerCard() {
           <div className="t">Host power control</div>
           <div className="s">
             Requires <span className="mono">power.allow: true</span> in config.yaml.
-            Both actions use typed confirmation.
           </div>
         </div>
         <div className="row">

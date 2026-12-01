@@ -292,6 +292,40 @@
   color: var(--text);
 }
 
+/* Compact segmented filter for card headers. */
+.seg {
+  display: inline-flex;
+  flex-wrap: wrap;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-ctl);
+  overflow: hidden;
+}
+.seg > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: calc(var(--ctl-h) - 4px);
+  padding: 0 9px;
+  border: 0;
+  border-right: 1px solid var(--border-strong);
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--fs-sm);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.seg > button:last-child {
+  border-right: 0;
+}
+.seg > button:hover {
+  background: var(--surface-2);
+}
+.seg > button.selected {
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
 .settings-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
@@ -546,12 +580,140 @@
 .org-path .org-to {
   color: var(--accent-text);
 }
-.org-ops td {
-  vertical-align: top;
+/* Plan picker (topbar) and its modal. */
+.org-plan-btn {
+  max-width: 340px;
+}
+.org-picker {
+  gap: 4px;
+  max-height: 60vh;
+  overflow-y: auto;
+}
+.org-pick {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) 90px auto auto;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-ctl);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.org-pick:hover {
+  background: var(--surface-2);
+}
+.org-pick.selected {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+.org-pick-title {
+  font-weight: 550;
+}
+@media (max-width: 640px) {
+  .org-pick {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .org-pick > .mono,
+  .org-pick-bar {
+    display: none;
+  }
+}
+
+/* Plan card. */
+.org-plan-title {
+  font-weight: 600;
+  min-width: 0;
+}
+.org-plan-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.org-stats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px 22px;
+}
+.org-meta {
+  margin-left: auto;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 4px 14px;
+}
+.org-about > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  user-select: none;
+  list-style: none;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+.org-about > summary::-webkit-details-marker {
+  display: none;
+}
+.org-about .org-caret {
+  transition: transform var(--dur-1) var(--ease-out);
+}
+.org-about[open] .org-caret {
+  transform: rotate(90deg);
+}
+.org-about-b {
+  margin: 6px 0 0 16px;
+  max-width: 100ch;
+  line-height: 1.5;
+}
+.org-about-b p {
+  margin: 0;
+}
+.org-about-b p + p {
+  margin-top: 6px;
+}
+
+/* Batch and op tables: fixed row heights, detail in hover popups. */
+.org-table td {
+  white-space: nowrap;
+}
+/* The flexible column takes the spare width and truncates inside it. */
+.org-table .grow {
+  width: 100%;
+  max-width: 0;
+}
+.org-line {
+  margin-top: 2px;
+  line-height: 1.35;
+}
+.org-move {
+  font-size: 12px;
+  line-height: 1.45;
+  min-width: 0;
+  width: 100%;
+}
+.org-move .org-to {
+  color: var(--accent-text);
 }
 .org-detail {
-  max-width: 340px;
-  overflow-wrap: anywhere;
+  max-width: 260px;
+}
+/* One line that loses its start, not its end, when it's too long. */
+.trunc-start {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  direction: rtl;
+  text-align: left;
+}
+.trunc-start > bdi {
+  direction: ltr;
 }
 .table tbody tr.org-active {
   background: var(--accent-soft);

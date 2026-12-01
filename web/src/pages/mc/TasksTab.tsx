@@ -32,10 +32,6 @@ export function TasksTab({ id }: { id: string }) {
   return (
     <div className="card-b" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       <div className="row wrap">
-        <span className="small muted">
-          Recurring actions for this server — commands, restarts, backups. Runs
-          are audited; job output shows in the usual places.
-        </span>
         <div className="row right">
           <button
             className="btn btn-sm"
