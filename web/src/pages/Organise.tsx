@@ -4,7 +4,8 @@
 // and imported here. Nothing moves until it's run from this page. Each op is
 // a no-overwrite rename that re-checks its source first; every step is
 // journaled, finished ops can be undone, and interrupted ones recovered.
-// Runs, undos and deletes confirm server-side with the plan id.
+// Runs, undos and deletes confirm server-side with the plan id (the page
+// sends it; Run all, undos and deletes have the user type it first).
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -362,6 +363,13 @@ function PlanView({ planId }: { planId: string }) {
   }
 
   async function run(sel: Selection, single?: OrgOp) {
+    // A batch or a selection starts on the click: every op still re-checks
+    // its source and can be undone. Run all asks for the plan id, and a
+    // single op shows its move first.
+    if (!single && !sel.all) {
+      await start("run", sel, planId);
+      return;
+    }
     const ok = await confirm({
       title: single ? `Run ${single.id}` : `Run ${describe(sel)}`,
       target: planId,

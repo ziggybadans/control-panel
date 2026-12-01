@@ -139,10 +139,11 @@ page can be tried with real renames.
 2. **Check all** (or Check on a batch) re-stats every op against the drives
    and marks each one *ready* or *blocked*, with the reason. It changes
    nothing, and skips the byte comparison.
-3. **Run** a single op, a batch, a selection, or everything. A run of more
-   than one op asks you to type the plan id. Ops run in plan order. Done ops
-   are skipped, an op that refuses doesn't stop the others, and an op that
-   needs attention stops the run.
+3. **Run** a single op, a batch, a selection, or everything. A batch or a
+   selection starts as soon as you click Run; **Run all** asks you to type
+   the plan id, and a single op shows its move first. Ops run in plan order.
+   Done ops are skipped, an op that refuses doesn't stop the others, and an
+   op that needs attention stops the run.
 4. **Undo** moves done ops back, last first, after checking each one is
    unchanged and its old place is still free.
 5. **Recover** (on an op needing attention) reverses whatever an interrupted
