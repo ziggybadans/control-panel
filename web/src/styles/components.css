@@ -154,6 +154,10 @@
   border-bottom: 1px solid var(--border);
   min-height: 34px;
 }
+/* A card that is only a header (nothing to show below it). */
+.card-h:last-child {
+  border-bottom: 0;
+}
 .card-b {
   padding: var(--pad-card);
   min-width: 0;
@@ -375,6 +379,14 @@
   color: var(--text);
   font-size: var(--fs);
   min-width: 0;
+}
+.input-sm,
+.select-sm {
+  height: calc(var(--ctl-h) - 4px);
+  font-size: var(--fs-sm);
+}
+.select-sm {
+  padding: 0 4px 0 6px;
 }
 .input:focus,
 .select:focus {
@@ -677,6 +689,70 @@ textarea.input {
   from {
     opacity: 0;
   }
+}
+
+/* Hover popup (ui/Tip.tsx). */
+.tip-anchor {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+}
+.tip-anchor.block {
+  display: flex;
+}
+/* Disabled controls swallow mouse events; let the anchor see them. */
+.tip-anchor > :disabled {
+  pointer-events: none;
+}
+.tip {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 200;
+  max-width: min(360px, calc(100vw - 16px));
+  background: var(--surface-3);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  padding: 7px 10px;
+  font-size: var(--fs-sm);
+  font-weight: 400;
+  line-height: 1.45;
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--text);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.3);
+  pointer-events: none;
+  animation: tip-in 100ms var(--ease-out);
+}
+.tip .k {
+  color: var(--text-3);
+}
+.tip dl {
+  margin: 0;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 3px 10px;
+}
+.tip dt {
+  color: var(--text-3);
+}
+.tip dd {
+  margin: 0;
+}
+.tip p {
+  margin: 0;
+}
+.tip p + p {
+  margin-top: 5px;
+}
+/* Text that has a hover explanation. */
+.has-tip {
+  text-decoration: underline dotted var(--text-3);
+  text-underline-offset: 3px;
+  cursor: help;
 }
 .chart-axis-label {
   font-size: 10px;

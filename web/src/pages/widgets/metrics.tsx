@@ -5,6 +5,8 @@ import type { Snapshot } from "../../api/types";
 import { fmtBytes, fmtPct, fmtRate } from "../../lib/format";
 import { useLatestMetrics, useMetricsHistory } from "../../state/live";
 import { TimeSeriesChart } from "../../ui/Chart";
+import { useSystem } from "../../state/system";
+import { Tip } from "../../ui/Tip";
 
 /**
  * TimeSeriesChart that fills its flex slot: 110px in an auto-height card,
@@ -46,12 +48,57 @@ function useHistorySeries(
 
 // --- CPU --------------------------------------------------------------------
 
+/**
+ * The 1/5/15-minute load averages, with a hover popup that explains them
+ * against this machine's core count.
+ */
+export function LoadAvg({ prefix }: { prefix?: string }) {
+  const m = useLatestMetrics();
+  const { info } = useSystem();
+  const cores = info?.cpuCores ?? 0;
+  const [l1, l5, l15] = m?.load ?? [];
+  const busy = cores > 0 && l1 !== undefined && l1 > cores;
+  return (
+    <Tip
+      tip={
+        <>
+          <p>
+            Load is how many tasks were running or waiting to run, averaged over the last
+            1, 5 and 15 minutes. Waiting on a disk counts too.
+          </p>
+          {cores > 0 && (
+            <p>
+              This server has {cores} cores, so up to {cores.toFixed(2)} means it's keeping up.
+              Above that, work is queuing{busy ? " (it is right now)" : ""}.
+            </p>
+          )}
+          {l1 !== undefined && (
+            <dl style={{ marginTop: 6 }}>
+              <dt>1 min</dt>
+              <dd className="num">{l1.toFixed(2)}</dd>
+              <dt>5 min</dt>
+              <dd className="num">{(l5 ?? 0).toFixed(2)}</dd>
+              <dt>15 min</dt>
+              <dd className="num">{(l15 ?? 0).toFixed(2)}</dd>
+            </dl>
+          )}
+        </>
+      }
+    >
+      <span className={`has-tip num${busy ? " warn-text" : ""}`}>
+        {prefix}
+        {m ? m.load.map((l) => l.toFixed(2)).join(" · ") : "—"}
+      </span>
+    </Tip>
+  );
+}
+
 export function CpuHeader() {
   const m = useLatestMetrics();
   return (
     <div className="widget-head-stats">
-      <span className="small muted num">
-        load {m ? m.load.map((l) => l.toFixed(2)).join(" · ") : "—"}
+      <span className="small muted">
+        <LoadAvg prefix="load " />
       </span>
       <span style={{ fontWeight: 650, fontSize: "var(--fs-lg)" }}>
         {m ? fmtPct(m.cpu) : "—"}

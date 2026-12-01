@@ -18,12 +18,12 @@ import { useFansLive, useLatestMetrics, useMCServers, useServices } from "../../
 import { useSystem } from "../../state/system";
 import { CapacityBar, MCStateBadge, ServiceBadge } from "../../ui/bits";
 import { Icon } from "../../ui/Icon";
+import { LoadAvg } from "./metrics";
 
 // --- System ----------------------------------------------------------------
 
 export function SystemWidget() {
   const { info, uptime } = useSystem();
-  const m = useLatestMetrics();
   if (!info) return null;
   return (
     <dl className="kv">
@@ -42,7 +42,9 @@ export function SystemWidget() {
       <dt>Uptime</dt>
       <dd>{uptime}</dd>
       <dt>Load</dt>
-      <dd>{m ? m.load.map((l) => l.toFixed(2)).join(" · ") : "—"}</dd>
+      <dd>
+        <LoadAvg />
+      </dd>
     </dl>
   );
 }
@@ -248,10 +250,16 @@ export function StorageWidget() {
         })}
         {disks.length === 0 && <div className="small faint">No disks detected.</div>}
       </div>
-      <Link to="/storage" className="small">
-        Storage details →
-      </Link>
     </div>
+  );
+}
+
+export function StorageHeader() {
+  return (
+    <Link to="/storage" className="btn btn-ghost btn-sm right" title="Open the Storage page">
+      Details
+      <Icon name="chevronRight" size={12} />
+    </Link>
   );
 }
 

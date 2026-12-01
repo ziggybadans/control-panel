@@ -11,6 +11,7 @@ import { useJobs } from "../../state/live";
 import { Spinner } from "../../ui/bits";
 import { useConfirm } from "../../ui/Confirm";
 import { Icon } from "../../ui/Icon";
+import { Tip } from "../../ui/Tip";
 import { useToast } from "../../ui/Toast";
 import { JobPanel } from "../Storage";
 import { TaskEditor } from "../Tasks";
@@ -162,14 +163,12 @@ export function BackupsTab({ id, server }: { id: string; server: MCServer }) {
   return (
     <div className="card-b" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       <div className="row">
-        <span className="small muted">
-          Backups exclude logs and caches. While the server runs, world saves are
-          paused around the archive step (save-off / save-on).
-        </span>
-        <button className="btn btn-primary right" onClick={create} disabled={running}>
-          {running ? <Spinner size={13} /> : <Icon name="archive" size={13} />}
-          Back up now
-        </button>
+        <Tip className="right" tip="Leaves out logs and caches. While the server runs, world saves pause around the archive step (save-off / save-on).">
+          <button className="btn btn-primary" onClick={create} disabled={running}>
+            {running ? <Spinner size={13} /> : <Icon name="archive" size={13} />}
+            Back up now
+          </button>
+        </Tip>
       </div>
 
       {backupJob && (

@@ -17,6 +17,7 @@ import { useFansLive } from "../state/live";
 import { EmptyState, Spinner } from "../ui/bits";
 import { useConfirm } from "../ui/Confirm";
 import { Icon } from "../ui/Icon";
+import { Tip } from "../ui/Tip";
 import { useToast } from "../ui/Toast";
 
 const DEFAULT_CURVE: FanCurvePoint[] = [
@@ -113,11 +114,6 @@ export function FansPage() {
           </div>
         </details>
       )}
-      <div className="small faint">
-        Fans stay under firmware control until a manual duty or curve is applied.
-        If a curve's sensor becomes unreadable, the fan is driven to 100% as a
-        failsafe. The panel hands fans back to firmware when it shuts down.
-      </div>
     </div>
   );
 }
@@ -266,12 +262,18 @@ function FanCard({
         <div className="row right small">
           {fan.failsafe && <span className="badge crit">failsafe 100%</span>}
           {!fan.writable && (
-            <span
-              className="badge neutral"
-              title="The kernel driver exposes this fan's PWM read-only — monitoring works, control does not."
+            <Tip
+              tip={
+                <>
+                  <p>The kernel driver exposes this fan's PWM read-only: monitoring works, control doesn't.</p>
+                  {(fan.hwLabel ?? fan.label).startsWith("nct6687") && (
+                    <p>On NCT6687D boards the out-of-tree nct6687d driver (github.com/Fred78290/nct6687d) enables full control.</p>
+                  )}
+                </>
+              }
             >
-              read-only
-            </span>
+              <span className="badge neutral has-tip">read-only</span>
+            </Tip>
           )}
           {fan.err && !fan.failsafe && fan.writable && (
             <span className="badge crit" title={fan.err}>
@@ -292,40 +294,42 @@ function FanCard({
           </span>
         </div>
       </div>
+      {fan.writable && (
       <div className="card-b" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-        <div className="choice-row" role="group" aria-label="fan mode">
-          {(["auto", "manual", "curve"] as const).map((m) => (
-            <button
-              key={m}
-              className={`choice ${draft.mode === m ? "selected" : ""}`}
-              onClick={() => setDraft({ ...draft, mode: m })}
-              disabled={(!control || !fan.writable) && m !== "auto"}
-            >
-              {m}
-            </button>
-          ))}
-        </div>
-
-        {!fan.writable && (
-          <div className="small muted">
-            The kernel driver exposes this fan's PWM read-only, so only
-            monitoring is possible.
-            {(fan.hwLabel ?? fan.label).startsWith("nct6687") && (
-              <>
-                {" "}
-                On NCT6687D boards the out-of-tree{" "}
-                <a
-                  href="https://github.com/Fred78290/nct6687d"
-                  target="_blank"
-                  rel="noreferrer"
+        <div className="row wrap" style={{ gap: 8 }}>
+          <div className="choice-row" role="group" aria-label="fan mode">
+            {(["auto", "manual", "curve"] as const).map((m) => (
+              <Tip key={m} tip={MODE_TIPS[m]}>
+                <button
+                  className={`choice ${draft.mode === m ? "selected" : ""}`}
+                  onClick={() => setDraft({ ...draft, mode: m })}
+                  disabled={!control && m !== "auto"}
                 >
-                  nct6687d driver
-                </a>{" "}
-                enables full control.
-              </>
-            )}
+                  {m}
+                </button>
+              </Tip>
+            ))}
           </div>
-        )}
+          <div className="row right" style={{ gap: 6 }}>
+            {dirty && (
+              <button
+                className="btn btn-sm btn-ghost"
+                disabled={busy}
+                onClick={() => setDraft(draftFrom(saved, sensors))}
+              >
+                Revert
+              </button>
+            )}
+            <button
+              className="btn btn-sm btn-primary"
+              disabled={!dirty || busy || (!control && draft.mode !== "auto")}
+              onClick={() => void apply()}
+            >
+              {busy ? <Spinner size={11} /> : <Icon name="check" size={12} />}
+              Apply
+            </button>
+          </div>
+        </div>
 
         {draft.mode === "manual" && (
           <div className="row" style={{ gap: 12 }}>
@@ -362,43 +366,27 @@ function FanCard({
                   </option>
                 ))}
               </select>
+              <span className="faint right">drag points · double-click adds · right-click removes</span>
             </div>
             <CurveEditor
               points={draft.points ?? DEFAULT_CURVE}
               onChange={(points) => setDraft({ ...draft, points })}
               liveTempC={liveSensor?.c}
             />
-            <div className="small faint">
-              Drag points · double-click to add · right-click a point to remove.
-            </div>
           </>
         )}
 
-        <div className="row">
-          <button
-            className="btn btn-sm btn-primary"
-            disabled={
-              !dirty || busy || ((!control || !fan.writable) && draft.mode !== "auto")
-            }
-            onClick={() => void apply()}
-          >
-            {busy ? <Spinner size={11} /> : <Icon name="check" size={12} />}
-            Apply
-          </button>
-          {dirty && (
-            <button
-              className="btn btn-sm btn-ghost"
-              disabled={busy}
-              onClick={() => setDraft(draftFrom(saved, sensors))}
-            >
-              Revert
-            </button>
-          )}
-        </div>
       </div>
+      )}
     </div>
   );
 }
+
+const MODE_TIPS = {
+  auto: "The board's firmware controls this fan. Fans stay here until you apply something else, and go back here when the panel stops.",
+  manual: "A fixed duty that you choose.",
+  curve: "The duty follows a temperature sensor along the curve. If the sensor can't be read, the fan runs at 100% until it can.",
+} as const;
 
 /** Strips fields irrelevant to the selected mode so drafts compare cleanly. */
 function normalize(s: FanSettings): FanSettings {

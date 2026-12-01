@@ -76,10 +76,6 @@ export function AddonsTab({ id, server }: { id: string; server: MCServer }) {
   return (
     <div className="card-b" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       <div className="row">
-        <span className="small muted">
-          Disabling renames the jar to <span className="mono">.jar.disabled</span>;
-          changes apply on the next restart.
-        </span>
         <button
           className="btn btn-sm btn-primary right"
           onClick={() => fileInput.current?.click()}
