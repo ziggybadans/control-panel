@@ -142,7 +142,6 @@ func (s *Server) routes() {
 	m.HandleFunc("DELETE /api/organise/plans/{id}", s.handleOrganiseDelete)
 	m.HandleFunc("GET /api/organise/plans/{id}/ops", s.handleOrganiseOps)
 	m.HandleFunc("GET /api/organise/plans/{id}/journal", s.handleOrganiseJournal)
-	m.HandleFunc("POST /api/organise/plans/{id}/archive", s.handleOrganiseArchive)
 	m.HandleFunc("POST /api/organise/plans/{id}/op/{verb}", s.handleOrganiseOpAction)
 	m.HandleFunc("POST /api/organise/plans/{id}/{verb}", s.handleOrganiseJob)
 
