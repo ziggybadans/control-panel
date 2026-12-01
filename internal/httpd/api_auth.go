@@ -53,7 +53,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		Path:     "/",
 		HttpOnly: true,
 		SameSite: http.SameSiteStrictMode,
-		Secure:   s.Cfg.TLS.Cert != "",
+		Secure:   s.secureRequest(r),
 		MaxAge:   int(s.Cfg.SessionTTL() / time.Second),
 	})
 	_ = s.record(r, "auth.login", ip, "", nil)
@@ -66,7 +66,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	}
 	http.SetCookie(w, &http.Cookie{
 		Name: sessionCookie, Value: "", Path: "/", HttpOnly: true, MaxAge: -1,
-		SameSite: http.SameSiteStrictMode, Secure: s.Cfg.TLS.Cert != "",
+		SameSite: http.SameSiteStrictMode, Secure: s.secureRequest(r),
 	})
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }

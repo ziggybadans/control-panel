@@ -316,6 +316,7 @@ function PowerCard() {
 function AboutCard() {
   const { info, uptime } = useSystem();
   const panel = usePanel();
+  const secure = !!panel?.tls || window.location.protocol === "https:";
   const toast = useToast();
   const [showSafety, setShowSafety] = useState(false);
   const f = panel?.features;
@@ -359,8 +360,8 @@ function AboutCard() {
             <dd className="num">
               {panel?.listen ?? "—"}
               {panel && (
-                <span className={panel.tls ? "badge ok" : "badge neutral"} style={{ marginLeft: 8 }}>
-                  {panel.tls ? "TLS" : "no TLS"}
+                <span className={secure ? "badge ok" : "badge neutral"} style={{ marginLeft: 8 }}>
+                  {panel.tls ? "TLS" : secure ? "HTTPS via proxy" : "no TLS"}
                 </span>
               )}
             </dd>

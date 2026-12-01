@@ -35,6 +35,9 @@ export function MapTab({ id, server }: { id: string; server: MCServer }) {
     : "";
   const url = override || detectedURL;
   const running = server.state === "running";
+  // Browsers refuse an http:// frame inside an https:// page (the panel
+  // behind tailscale serve or another TLS proxy): link out instead.
+  const blocked = window.location.protocol === "https:" && url.startsWith("http:");
 
   if (!url) {
     return (
@@ -44,11 +47,9 @@ export function MapTab({ id, server }: { id: string; server: MCServer }) {
           title="No web map detected"
           hint={
             <>
-              Install Dynmap, BlueMap, squaremap, or Pl3xMap in this server's plugins/
-              mods (the Addons tab can upload the jar) and the panel will pick it up.
-              You can also{" "}
+              Install Dynmap, BlueMap, squaremap or Pl3xMap, or{" "}
               <button className="btn btn-ghost btn-sm" onClick={() => setEditing(true)}>
-                set a map URL manually
+                set a map URL
               </button>
             </>
           }
@@ -113,18 +114,28 @@ export function MapTab({ id, server }: { id: string; server: MCServer }) {
           />
         </div>
       )}
-      <iframe
-        src={url}
-        title={`${id} map`}
-        style={{
-          border: "none",
-          borderTop: "1px solid var(--border)",
-          flex: 1,
-          minHeight: 420,
-          width: "100%",
-          background: "#0b0d10",
-        }}
-      />
+      {blocked ? (
+        <div style={{ borderTop: "1px solid var(--border)", flex: 1 }}>
+          <EmptyState
+            icon="eye"
+            title="Can't embed a plain-HTTP map here"
+            hint="The panel is on HTTPS, so browsers block it. Use Open full screen."
+          />
+        </div>
+      ) : (
+        <iframe
+          src={url}
+          title={`${id} map`}
+          style={{
+            border: "none",
+            borderTop: "1px solid var(--border)",
+            flex: 1,
+            minHeight: 420,
+            width: "100%",
+            background: "#0b0d10",
+          }}
+        />
+      )}
     </div>
   );
 }
