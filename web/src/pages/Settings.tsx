@@ -11,6 +11,7 @@ import { usePanel, useSystem } from "../state/system";
 import { Card, Spinner } from "../ui/bits";
 import { useConfirm } from "../ui/Confirm";
 import { Icon } from "../ui/Icon";
+import { Tip } from "../ui/Tip";
 import { useToast } from "../ui/Toast";
 
 const ACCENTS: { id: Accent; color: string }[] = [
@@ -76,7 +77,6 @@ export function SettingsPage() {
             <div className="setting-row" style={{ borderBottom: "none", paddingBottom: 0 }}>
               <div className="desc">
                 <div className="t">Dashboard layout</div>
-                <div className="s">Restore the default widget arrangement</div>
               </div>
               <button
                 className="btn btn-sm"
@@ -255,6 +255,7 @@ function PowerCard() {
   const confirm = useConfirm();
   const toast = useToast();
   const { info } = useSystem();
+  const powerAllowed = usePanel()?.features.power;
   const [busy, setBusy] = useState(false);
 
   async function power(action: "reboot" | "shutdown") {
@@ -293,17 +294,31 @@ function PowerCard() {
     <Card title="Power">
       <div className="setting-row" style={{ borderBottom: "none", padding: 0 }}>
         <div className="desc">
-          <div className="t">Host power control</div>
-          <div className="s">
-            Requires <span className="mono">power.allow: true</span> in config.yaml.
+          <div className="t" style={{ whiteSpace: "nowrap" }}>
+            Host power
+            {powerAllowed === false && (
+              <Tip tip={<>Set <span className="mono">power.allow: true</span> in config.yaml to enable.</>}>
+                <span className="badge neutral has-tip" style={{ marginLeft: 8 }}>
+                  off
+                </span>
+              </Tip>
+            )}
           </div>
         </div>
         <div className="row">
-          <button className="btn btn-sm" disabled={busy} onClick={() => power("reboot")}>
+          <button
+            className="btn btn-sm"
+            disabled={busy || powerAllowed === false}
+            onClick={() => power("reboot")}
+          >
             <Icon name="restart" size={12} />
             Reboot
           </button>
-          <button className="btn btn-sm btn-danger" disabled={busy} onClick={() => power("shutdown")}>
+          <button
+            className="btn btn-sm btn-danger"
+            disabled={busy || powerAllowed === false}
+            onClick={() => power("shutdown")}
+          >
             <Icon name="power" size={12} />
             Shut down
           </button>
